@@ -137,6 +137,13 @@ def test_an_arc_is_described_with_its_cost_load_and_times() -> None:
     # A cost that is not known yet says why; a time-dependent arc gives its travel time at the solution's departure.
     loading = _run('describeViewerArc(0, 1, buildViewerContext({ instance, routes, arcCostNote: "Loading the distance matrix" })).rows[1]', CONTEXT)
     assert loading == ["Arc cost", "Loading the distance matrix"]
+    # The note is read when the arc is described, not when the context is built: a load
+    # that fails afterwards must not leave "Loading" on screen.
+    later = (
+        'let note = "Loading"; const late = buildViewerContext({ instance, routes, arcCostNote: () => note });'
+        ' const first = describeViewerArc(0, 1, late).rows[1][1]; note = "Could not be loaded";'
+    )
+    assert _run("[first, describeViewerArc(0, 1, late).rows[1][1]]", CONTEXT + later) == ["Loading", "Could not be loaded"]
     assert _run("describeViewerArc(0, 1, buildViewerContext({ instance, routes, schedule, timeDependent: true })).rows[1]", CONTEXT) == [
         "Travel time", "10 at this departure"]
     assert _run("describeViewerArc(0, 1, buildViewerContext({ instance, routes, timeDependent: true })).rows[1]", CONTEXT) == [
@@ -180,3 +187,19 @@ def test_only_the_record_page_gets_the_interactive_drawing() -> None:
     # The saved file must stand on its own: no stylesheet variable survives in it.
     download = re.search(r"^function serializeSvgForDownload\(.*?^\}", source, re.S | re.M).group(0)
     assert "getComputedStyle" in download and "http://www.w3.org/2000/svg" in download
+
+
+def test_the_view_does_not_pan_without_a_button_held() -> None:
+    source = SITE_JS.read_text(encoding="utf-8")
+    viewer = re.search(r"^function setupInstanceViewer\(.*?^\}", source, re.S | re.M).group(0)
+    move = viewer[viewer.index('svg.addEventListener("pointermove"'):]
+    move = move[:move.index("const endDrag")]
+    # A press released outside the drawing is never reported: the next move must end it, not pan.
+    assert "if (!(event.buttons & 1)) {" in move and move.index("event.buttons & 1") < move.index("drag.moved = true")
+    # Only the click that ends a pan is ignored, and only for a moment.
+    assert "viewer.pannedAt = drag.moved ? performance.now() : 0;" in viewer
+    assert "if (pannedAt && performance.now() - pannedAt < 400) return;" in viewer and "justPanned" not in viewer
+    # The record page passes the cost note as a function, and the table is not measured on scroll.
+    assert "arcCostNote: () => arcCosts.note," in source
+    fit = source[source.index("function queueAsideFit(event)"):source.index('window.addEventListener("scroll", queueAsideFit')]
+    assert 'if (event?.type === "resize") tableFitWanted = true;' in fit and "if (tableFitWanted) {" in fit

@@ -865,9 +865,15 @@ function sizeRangeMatches(text, count) {
 // of them within a few pixels of each other.
 function renderRangeFilter({ key, label, values, selected }) {
   const sizes = [...new Set((values || []).map(Number).filter(Number.isFinite))].sort((left, right) => left - right);
-  if (sizes.length < 2) return "";
-  const last = sizes.length - 1;
   const range = parseSizeRange(selected);
+  if (sizes.length < 2) {
+    // Nothing to slide over. A range that is applied must still be in sight and
+    // removable: it goes on filtering the list and what the other controls offer.
+    if (!range) return "";
+    const applied = range.low === range.high ? String(range.low) : `${range.low} to ${range.high}`;
+    return `<div class="field chip-filter" role="group" aria-label="${escapeHtml(label)}"><span>${escapeHtml(label)}</span><div class="chip-row"><button type="button" class="selector-chip active" data-filter-chip="${escapeHtml(key)}" data-value="${escapeHtml(selected)}" aria-pressed="true" title="Remove this size range">${escapeHtml(applied)} <span class="chip-count" aria-hidden="true">×</span></button></div></div>`;
+  }
+  const last = sizes.length - 1;
   let lowIndex = 0;
   let highIndex = last;
   if (range) {
@@ -2571,14 +2577,22 @@ function centreRoutesColumn() {
   table.classList.toggle("routes-centred", before <= available * 0.45 && own <= available * 0.1);
 }
 
+// Scrolling moves the column's top edge, so its height is refitted; only a resize
+// can change the table's width, so only a resize measures the table again (that
+// forces two layouts of a table of several hundred rows).
 let asideFitQueued = false;
-function queueAsideFit() {
+let tableFitWanted = false;
+function queueAsideFit(event) {
+  if (event?.type === "resize") tableFitWanted = true;
   if (asideFitQueued) return;
   asideFitQueued = true;
   window.requestAnimationFrame(() => {
     asideFitQueued = false;
     fitAsideToWindow();
-    centreRoutesColumn();
+    if (tableFitWanted) {
+      tableFitWanted = false;
+      centreRoutesColumn();
+    }
   });
 }
 window.addEventListener("scroll", queueAsideFit, { passive: true });
@@ -3854,7 +3868,9 @@ function describeViewerArc(routeIndex, leg, context, { exact = false } = {}) {
   } else {
     const cost = context.arcCost(from, to);
     // Hovering rounds; the pinned details give the value as the instance stores it.
-    rows.push(["Arc cost", Number.isFinite(cost) ? (exact ? String(cost) : formatViewerNumber(cost, 3)) : context.arcCostNote || "Not available"]);
+    // The note can change after the context is built (loading, then failed), so it may be a function.
+    const note = typeof context.arcCostNote === "function" ? context.arcCostNote() : context.arcCostNote;
+    rows.push(["Arc cost", Number.isFinite(cost) ? (exact ? String(cost) : formatViewerNumber(cost, 3)) : note || "Not available"]);
   }
   rows.push(["Load on board", `${formatViewerNumber(leg === 0 ? load.total : load.afterStop[leg - 1])} of ${formatViewerNumber(load.total)}`]);
   if (Number.isFinite(leaves)) rows.push([`Leaves ${name(from)}`, formatViewerNumber(leaves)]);
@@ -4113,6 +4129,14 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
   });
   svg.addEventListener("pointermove", (event) => {
     if (!drag || drag.id !== event.pointerId) return;
+    // A press that has not travelled far enough to capture the pointer can be
+    // released outside the drawing, and that release is never reported here.
+    // Without the button the press is over; it must not become a pan on hover.
+    if (!(event.buttons & 1)) {
+      drag = null;
+      frame.classList.remove("panning");
+      return;
+    }
     const dx = event.clientX - drag.clientX;
     const dy = event.clientY - drag.clientY;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
@@ -4128,7 +4152,7 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
   });
   const endDrag = (event) => {
     if (!drag || drag.id !== event.pointerId) return;
-    viewer.justPanned = drag.moved;
+    viewer.pannedAt = drag.moved ? performance.now() : 0;
     drag = null;
     frame.classList.remove("panning");
   };
@@ -4236,10 +4260,11 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
       if (drawing === gantt) showGanttWindow(null);
     });
     drawing.addEventListener("click", (event) => {
-      if (viewer.justPanned) {
-        viewer.justPanned = false;
-        return;
-      }
+      // The click that ends a pan is not a selection. Only that click: a pan that
+      // ended without one (a cancelled gesture) must not cost the next real click.
+      const pannedAt = viewer.pannedAt;
+      viewer.pannedAt = 0;
+      if (pannedAt && performance.now() - pannedAt < 400) return;
       const feature = featureOf(event.target);
       // A click on the background keeps the selection: it is how a drag that did not move ends, too.
       if (!feature) return;
@@ -4546,7 +4571,7 @@ async function renderInstancePage(payload, options = {}) {
       routes: selectedBksData?.routes || [],
       schedule: scheduleInfo?.routes || null,
       arcCost: (from, to) => arcCosts.get(from, to),
-      arcCostNote: arcCosts.note,
+      arcCostNote: () => arcCosts.note,
       timeDependent,
     });
     setupInstanceViewer(state.stage, viewer, {

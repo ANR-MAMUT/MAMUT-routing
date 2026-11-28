@@ -58,6 +58,11 @@ def test_range_slider_steps_over_the_sizes_that_exist() -> None:
     assert 'style="left:40.00%;right:20.00%"' in chosen
     # One size offers no range to choose.
     assert _run('renderRangeFilter({ key: "size", label: "Customers", values: [100, 100], selected: "" })') == ""
+    # A range that is applied stays in sight, as a chip that removes it: it still
+    # filters the list, and a control that vanished left no way to see why.
+    applied = _run('renderRangeFilter({ key: "size", label: "Customers", values: [464], selected: "400-500" })')
+    assert 'class="selector-chip active" data-filter-chip="size" data-value="400-500" aria-pressed="true"' in applied
+    assert ">400 to 500 <" in applied and "data-range-filter" not in applied
 
 
 @node

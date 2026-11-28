@@ -1937,6 +1937,13 @@ tbody tr:hover {
   cursor: grabbing;
 }
 
+/* At full view a finger on the drawing scrolls the page. Once zoomed in, the
+   drawing takes the gesture in both directions: there is no other way to bring
+   what is above or below into view on a touch screen. */
+.viewer-interactive.zoomed > svg {
+  touch-action: none;
+}
+
 .viewer-interactive > svg:focus-visible {
   outline: 2px solid var(--acc);
   outline-offset: 2px;
