@@ -595,7 +595,8 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     assert "Poryos2026 BKS" not in workbench_js
     assert "Straight-line rendering matches the Euclidean metric for this instance." in workbench_js
     assert "Road geometry will be rendered automatically" not in workbench_js
-    assert "projectCoordinates(routeLine.coordinates, width, height, projectionBounds)" in site_js
+    # Routes and their legs are projected with the bounds the nodes use.
+    assert "projectCoordinates(points || [], width, height, projectionBounds)" in site_js
     assert "supportsWorkbenchInstance(item)" in site_js
     assert "supportsWorkbenchInstance(payload.summary)" in site_js
     assert 'id="benchmarkCatalogSelect"' not in site_js

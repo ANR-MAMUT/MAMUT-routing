@@ -1913,6 +1913,268 @@ tbody tr:hover {
   padding: 4px 12px;
 }
 
+/* ── Instance record: the interactive drawing ───────────────────────────── */
+
+.viewer-toolbar-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 14px;
+}
+
+.viewer-interactive {
+  position: relative;
+}
+
+.viewer-interactive > svg {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.viewer-interactive.panning > svg {
+  cursor: grabbing;
+}
+
+.viewer-interactive > svg:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+/* A marker keeps its size on screen: drawn for the whole view, it shrinks with
+   the view (site.js sets --node-scale to the fraction of the drawing shown). */
+.viewer-interactive .viewer-node > * {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(var(--node-scale, 1));
+}
+
+.viewer-interactive .viewer-node,
+.viewer-interactive .arc-hit {
+  cursor: pointer;
+}
+
+.viewer-interactive .viewer-node:hover > *,
+.viewer-interactive .viewer-node.viewer-selected > * {
+  transform: scale(calc(var(--node-scale, 1) * 1.7));
+  opacity: 1;
+}
+
+.viewer-interactive .viewer-node.viewer-selected > * {
+  stroke: var(--ink);
+  stroke-width: 1.6px;
+  paint-order: stroke;
+}
+
+/* The arc under the pointer, and the selected one, show as a halo along the leg. */
+.viewer-interactive .arc-hit:hover {
+  stroke: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.viewer-interactive .arc-hit.viewer-selected {
+  stroke: color-mix(in srgb, var(--ink) 38%, transparent);
+}
+
+.viewer-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 4px;
+}
+
+.viewer-controls button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--div);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.viewer-controls button[data-view-zoom="reset"] {
+  font-size: 12px;
+}
+
+.viewer-controls button:hover:not(:disabled) {
+  color: var(--acc-text);
+  border-color: var(--edge);
+}
+
+.viewer-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.viewer-tooltip {
+  position: absolute;
+  z-index: 5;
+  max-width: 280px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--s);
+  border: 1px solid var(--div);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.viewer-feature-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.viewer-feature-rows {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-feature-rows dt {
+  color: var(--mut);
+}
+
+.viewer-feature-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* In the pinned details each fact is a label and its value on one line, in as
+   many columns as the card is wide. */
+.viewer-details .viewer-feature-rows {
+  display: block;
+  columns: 280px auto;
+  column-gap: 32px;
+  font-size: 13px;
+}
+
+.viewer-details .viewer-feature-rows dt {
+  float: left;
+  clear: left;
+  margin-right: 10px;
+}
+
+.viewer-details .viewer-feature-rows dd {
+  break-inside: avoid;
+  margin-bottom: 4px;
+}
+
+.viewer-details-head,
+.gantt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.viewer-details-head h3,
+.gantt-head h3 {
+  margin: 0;
+}
+
+.viewer-details-head {
+  margin-bottom: 8px;
+}
+
+.gantt-head {
+  margin-bottom: 10px;
+}
+
+/* ── Instance record: the route Gantt chart ─────────────────────────────── */
+
+.gantt-frame {
+  position: relative;
+}
+
+.route-gantt {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--svg);
+  border-radius: 12px;
+}
+
+.gantt-label,
+.gantt-tick {
+  font-size: 11px;
+  fill: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.gantt-grid {
+  stroke: var(--div);
+  stroke-width: 1px;
+}
+
+.gantt-travel {
+  stroke-width: 2px;
+  stroke-opacity: 0.45;
+}
+
+.gantt-wait {
+  fill-opacity: 0.32;
+}
+
+.gantt-stop {
+  cursor: pointer;
+}
+
+.gantt-stop:hover .gantt-service,
+.gantt-stop.viewer-selected .gantt-service {
+  stroke: var(--ink);
+  stroke-width: 1.4px;
+}
+
+.gantt-window {
+  fill: color-mix(in srgb, var(--ink) 16%, transparent);
+  pointer-events: none;
+}
+
+.gantt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.gantt-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gantt-key {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--route-0);
+}
+
+.gantt-key-wait {
+  height: 6px;
+  opacity: 0.32;
+}
+
+.gantt-key-travel {
+  height: 2px;
+  opacity: 0.45;
+}
+
+.gantt-key-window {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
 /* Record heading of an instance page. */
 .record-head {
   display: flex;
@@ -1979,20 +2241,6 @@ tbody tr:hover {
 .preview-shell,
 .preview-summary {
   min-width: 0;
-}
-
-.route-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--mut);
 }
 
 .legend-swatch {

@@ -3095,11 +3095,11 @@ function starPoints(centerX, centerY, outerRadius, innerRatio = 0.42, spikes = 5
 // Endpoints are always kept, so a route still starts and ends where it should.
 const PREVIEW_MIN_POINT_SPACING_PX = 0.5;
 
-function thinProjectedPath(projected) {
+function thinProjectedPath(projected, spacing = PREVIEW_MIN_POINT_SPACING_PX) {
   if (projected.length <= 2) {
     return projected;
   }
-  const minimumSquared = PREVIEW_MIN_POINT_SPACING_PX * PREVIEW_MIN_POINT_SPACING_PX;
+  const minimumSquared = spacing * spacing;
   const kept = [projected[0]];
   let last = projected[0];
   for (let index = 1; index < projected.length - 1; index += 1) {
@@ -3115,9 +3115,17 @@ function thinProjectedPath(projected) {
   return kept;
 }
 
+// A zoomable drawing needs finer paths than a thumbnail: half a pixel at full
+// view is four pixels at 8x. The record page asks for 4x the detail, unless the
+// solution is so large (millions of road points) that the page would not finish.
+const VIEWER_DETAIL_POINT_LIMIT = 250000;
+
 function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
   const width = 860;
   const height = 520;
+  // The record page's drawing is interactive (zoom, hover, click); the home and
+  // inspector thumbnails are plain pictures with native tooltips.
+  const interactive = options.interactive === true;
   const previewGeometry = resolvePreviewGeometry(instanceData, bksData, selectedEntry, options);
   // One list per route rather than one concatenated array: flattening here built
   // a throwaway array of every geometry point in the solution -- 2.2 million of
@@ -3137,15 +3145,24 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
     // keep the plain dot; the instance solution view opts into the star.
     depotStar: options.displayOptions?.depotStar ?? false,
   };
-  const polylineFor = (points, color, opacity) => {
+  let pointCount = 0;
+  if (interactive) {
+    for (const routeLine of previewGeometry.routeLines) pointCount += routeLine.coordinates?.length || 0;
+  }
+  const spacing = interactive && pointCount <= VIEWER_DETAIL_POINT_LIMIT ? PREVIEW_MIN_POINT_SPACING_PX / 4 : PREVIEW_MIN_POINT_SPACING_PX;
+  // On the interactive drawing a stroke keeps its width on screen whatever the zoom.
+  const steady = interactive ? ' vector-effect="non-scaling-stroke"' : "";
+  const pointsFor = (points) => {
     const projected = projectCoordinates(points || [], width, height, projectionBounds).filter(Boolean);
-    if (projected.length < 2) {
+    return projected.length < 2 ? "" : thinProjectedPath(projected, spacing).map((point) => `${point.x},${point.y}`).join(" ");
+  };
+  const polylineFor = (points, color, opacity) => {
+    const path = pointsFor(points);
+    if (!path) {
       return "";
     }
     const opacityAttr = opacity < 1 ? ` stroke-opacity="${opacity.toFixed(3)}"` : "";
-    return `<polyline fill="none" style="stroke:${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"${opacityAttr} points="${thinProjectedPath(projected)
-      .map((point) => `${point.x},${point.y}`)
-      .join(" ")}" />`;
+    return `<polyline fill="none" style="stroke:${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"${steady}${opacityAttr} points="${path}" />`;
   };
   const routePaths = previewGeometry.routeLines
     .map((routeLine) => {
@@ -3170,7 +3187,8 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
         return "";
       }
       const routeTitle = `Route ID ${routeLine.routeIndex + 1} · ${routeLine.stopCount} customer${routeLine.stopCount === 1 ? "" : "s"} · ${String(routeLine.source).replaceAll("_", " ")}`;
-      return `<g class="route-line"><title>${escapeHtml(routeTitle)}</title>${body}</g>`;
+      // The interactive drawing describes arcs and nodes itself; a native tooltip would sit on top of its own.
+      return `<g class="route-line">${interactive ? "" : `<title>${escapeHtml(routeTitle)}</title>`}${body}</g>`;
     })
     .join("");
   const nodes = projectedNodes
@@ -3180,6 +3198,7 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
       }
       const isDepot = index === previewGeometry.depotIndex;
       const routeIndex = previewGeometry.routeMembership.get(index);
+      // A customer of a hidden route stays on the drawing, so the instance is always whole.
       const nodeTitle = isDepot
         ? `Depot · ${previewGeometry.routeLines.length} route${previewGeometry.routeLines.length === 1 ? "" : "s"}`
         : routeIndex === undefined
@@ -3188,39 +3207,58 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
       const shape = isDepot && display.depotStar
         ? `<polygon points="${starPoints(point.x, point.y, 10)}" style="fill:var(--cor);stroke:var(--svg)" stroke-width="1.4" stroke-linejoin="round" />`
         : `<circle cx="${point.x}" cy="${point.y}" r="${isDepot ? 6 : 4}" style="fill:${isDepot ? 'var(--cor)' : 'var(--ptc)'}" opacity="${isDepot ? 1 : 0.8}" />`;
-      return `<g class="viewer-node"><title>${escapeHtml(nodeTitle)}</title>${shape}</g>`;
+      return interactive
+        ? `<g class="viewer-node${isDepot ? " viewer-depot" : ""}" data-node="${index}" data-cx="${point.x}" data-cy="${point.y}">${shape}</g>`
+        : `<g class="viewer-node"><title>${escapeHtml(nodeTitle)}</title>${shape}</g>`;
     })
     .join("");
+  // One invisible, wide stroke per arc of every visible route: what the pointer
+  // actually hits. It follows the drawn leg, road geometry included, and says
+  // which leg of which route it is.
   let arcHitTargets = "";
-  if (options.interactiveArcs) {
+  if (interactive) {
     arcHitTargets = previewGeometry.routeLines
-      .filter((routeLine) => routeLine.source === "straight_line" && !display.hiddenRoutes.has(routeLine.routeIndex))
+      .filter((routeLine) => !display.hiddenRoutes.has(routeLine.routeIndex))
       .map((routeLine) => {
-        const projectedRoute = projectCoordinates(routeLine.coordinates, width, height, projectionBounds);
-        const segments = [];
-        for (let k = 0; k + 1 < routeLine.sequence.length; k += 1) {
-          const a = projectedRoute[k];
-          const b = projectedRoute[k + 1];
-          if (!a || !b) continue;
-          segments.push(
-            `<line class="arc-hit" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="14" stroke-linecap="round" data-arc-from="${routeLine.sequence[k]}" data-arc-to="${routeLine.sequence[k + 1]}" data-arc-route="${routeLine.routeIndex}"><title>Arc ${routeLine.sequence[k]} → ${routeLine.sequence[k + 1]} · click to plot its travel-time functions</title></line>`,
-          );
+        const legs = routeLine.sequence.length - 1;
+        if (!Array.isArray(routeLine.segments) || routeLine.segments.length !== legs) return "";
+        const parts = [];
+        for (let leg = 0; leg < legs; leg += 1) {
+          const depotLeg = leg === 0 || leg === legs - 1;
+          if (depotLeg && display.depotLegMode === "hidden" && legs >= 2) continue;
+          const path = pointsFor(routeLine.segments[leg]);
+          if (!path) continue;
+          parts.push(`<polyline class="arc-hit" fill="none" stroke="transparent" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"${steady} points="${path}" data-arc-from="${routeLine.sequence[leg]}" data-arc-to="${routeLine.sequence[leg + 1]}" data-arc-route="${routeLine.routeIndex}" data-arc-leg="${leg}" />`);
         }
-        return segments.join("");
+        return parts.join("");
       })
       .join("");
   }
   const geometryCaption = previewGeometry.hasCachedRoadRoutes
     ? `Cached-road preview from sidecar geometry (${String(options.metricVariant || "road").toLowerCase()})`
     : "Straight-line preview from canonical coordinates";
+  if (!interactive) {
+    return `
+    <div class="viewer-toolbar">
+      <div>${badgeHtml(previewGeometry.geometryNoteHtml, true)}</div>
+      <div class="meta-line">${escapeHtml(geometryCaption)}</div>
+    </div>
+    <div class="viewer-frame">
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Routing preview">${routePaths}${nodes}</svg>
+    </div>`;
+  }
+  // Arcs under the nodes: where a node sits on its arcs, the node is what is pointed at.
   return `
     <div class="viewer-toolbar">
       <div>${badgeHtml(previewGeometry.geometryNoteHtml, true)}</div>
-      <div class="meta-line">${escapeHtml(geometryCaption)}${options.interactiveArcs ? " · click an arc to plot its ATF/TTF" : ""}</div>
+      <div class="viewer-toolbar-side"><span class="meta-line">${escapeHtml(geometryCaption)}${options.interactiveArcs ? " · click an arc to plot its ATF/TTF" : ""}</span><button type="button" class="mini-link" data-download-svg>Download SVG</button></div>
     </div>
-    <div class="viewer-frame">
-      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Routing preview">${routePaths}${nodes}${arcHitTargets}</svg>
-    </div>`;
+    <div class="viewer-frame viewer-interactive" data-viewer>
+      <svg viewBox="0 0 ${width} ${height}" role="img" tabindex="0" aria-label="Routes of the displayed solution. Drag to move the view; plus, minus and zero zoom in, out and back to the whole drawing.">${routePaths}${arcHitTargets}${nodes}</svg>
+      <div class="viewer-controls" role="group" aria-label="Zoom"><button type="button" data-view-zoom="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-view-zoom="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-view-zoom="reset" aria-label="Show the whole drawing" title="Show the whole drawing">Fit</button></div>
+      <div class="viewer-tooltip" data-viewer-tooltip hidden></div>
+    </div>
+    <section class="mini-card viewer-details" data-viewer-details aria-live="polite"></section>`;
 }
 
 function renderDisplayOptionsCard(bksData, displayOptions) {
@@ -3614,6 +3652,616 @@ function renderTdScheduleSection(selectedEntry, instanceData, selectedRouteIndex
     </section>`;
 }
 
+// ── Instance record: the interactive solution view ─────────────────────────
+//
+// The record page draws the best-known solution in an 860x520 SVG. This block
+// makes that drawing something to work with: the view zooms and pans, a node or
+// an arc says what it is on hover and keeps its details on click, an instance
+// with time windows gets a Gantt chart of its routes, and both drawings can be
+// saved as standalone SVG files.
+
+const VIEWER_WIDTH = 860;
+const VIEWER_HEIGHT = 520;
+const VIEWER_MAX_ZOOM = 16;
+
+// The part of the drawing on screen, as an SVG viewBox. It keeps the drawing's
+// aspect ratio and never leaves the drawing.
+function clampViewerView(view) {
+  const w = Math.min(VIEWER_WIDTH, Math.max(VIEWER_WIDTH / VIEWER_MAX_ZOOM, view.w));
+  const h = (w * VIEWER_HEIGHT) / VIEWER_WIDTH;
+  return {
+    x: Math.min(VIEWER_WIDTH - w, Math.max(0, view.x)),
+    y: Math.min(VIEWER_HEIGHT - h, Math.max(0, view.y)),
+    w,
+    h,
+  };
+}
+
+// Zoom by `factor` (above 1 zooms in) so that the drawing point (cx, cy) stays
+// where it is on screen: the point under the cursor, or the centre for a button.
+function zoomViewerView(view, factor, cx, cy) {
+  const w = Math.min(VIEWER_WIDTH, Math.max(VIEWER_WIDTH / VIEWER_MAX_ZOOM, view.w / factor));
+  const ratio = w / view.w;
+  return clampViewerView({ x: cx - (cx - view.x) * ratio, y: cy - (cy - view.y) * ratio, w });
+}
+
+// A number as it is read in a tooltip or on an axis: integers whole, the rest
+// rounded to a few decimals. The exact values stay in the BKS card and the files.
+function formatViewerNumber(value, digits = 2) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "n/a";
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(digits)));
+}
+
+// Demand along a route: the vehicle leaves the depot carrying the whole demand
+// of its route, and `afterStop[k]` is what is still on board once stop k is served.
+function routeLoadProfile(route, demands) {
+  const served = route.map((node) => Number(demands?.[Number(node)]) || 0);
+  const total = served.reduce((sum, demand) => sum + demand, 0);
+  let remaining = total;
+  return { total, afterStop: served.map((demand) => (remaining -= demand)) };
+}
+
+// Per-stop times of every route, in one shape whatever published them:
+// [{ departure, returnArrival, stops: [{ node, arrival, start, departure }] }].
+function scheduleFromTdSchedules(tdSchedules) {
+  if (!Array.isArray(tdSchedules) || tdSchedules.length === 0) return null;
+  return tdSchedules.map((route) => (route && Array.isArray(route.stops)
+    ? {
+      departure: route.departure_time,
+      returnArrival: route.return_arrival,
+      stops: route.stops.map((stop) => ({
+        node: Number(stop.node),
+        arrival: stop.arrival,
+        start: stop.service_start ?? stop.arrival + (stop.wait || 0),
+        departure: stop.departure,
+      })),
+    }
+    : null));
+}
+
+function scheduleFromTimeline(timeline) {
+  if (!Array.isArray(timeline?.routes)) return null;
+  return timeline.routes.map((route) => ({
+    departure: route.departure,
+    returnArrival: route.return_arrival,
+    stops: route.stops.map(([node, arrival, start, departure]) => ({ node: Number(node), arrival, start, departure })),
+  }));
+}
+
+// The checker's rule for a static instance with time windows, as
+// MAMUT-routing-tools applies it when it publishes a timeline
+// (build_static_timeline): every vehicle leaves at the depot's opening time,
+// travels for the arc cost, starts service at the later of its arrival and the
+// window's opening, and leaves after the service time. Classic families ship
+// their arc costs in the instance file but no timeline, so it is applied here,
+// in binary64, for display.
+function earliestStartSchedule(routes, arcCosts, timeWindows, serviceTimes, depot = 0) {
+  if (!Array.isArray(arcCosts) || !Array.isArray(timeWindows)) return null;
+  const opening = Number(timeWindows[depot]?.[0]) || 0;
+  // A missing cost is not a cost of zero: without it there is no schedule to show.
+  const costOf = (from, to) => {
+    const value = arcCosts[from]?.[to];
+    return value == null ? NaN : Number(value);
+  };
+  const schedule = [];
+  for (const route of routes || []) {
+    let time = opening;
+    let previous = depot;
+    const stops = [];
+    for (const raw of route) {
+      const node = Number(raw);
+      const cost = costOf(previous, node);
+      if (!Number.isFinite(cost)) return null;
+      const arrival = time + cost;
+      const windowOpening = Number(timeWindows[node]?.[0]);
+      const start = Number.isFinite(windowOpening) ? Math.max(arrival, windowOpening) : arrival;
+      const departure = start + (Number(serviceTimes?.[node]) || 0);
+      stops.push({ node, arrival, start, departure });
+      time = departure;
+      previous = node;
+    }
+    const back = costOf(previous, depot);
+    if (!Number.isFinite(back)) return null;
+    schedule.push({ departure: opening, returnArrival: time + back, stops });
+  }
+  return schedule;
+}
+
+// Everything the view needs to describe a node or an arc of the solution.
+// `arcCost(from, to)` returns a number, or null while the cost is not known;
+// `arcCostNote` then says why (still loading, not published, time-dependent).
+function buildViewerContext({ instance, routes, schedule = null, arcCost = null, arcCostNote = "", timeDependent = false }) {
+  const depot = Number(instance.depot || 0);
+  const cleanRoutes = (routes || []).map((route) => route.map((node) => Number(node)));
+  const membership = new Map();
+  cleanRoutes.forEach((route, routeIndex) => route.forEach((node, position) => membership.set(node, { route: routeIndex, position })));
+  return {
+    instance,
+    depot,
+    routes: cleanRoutes,
+    membership,
+    loads: cleanRoutes.map((route) => routeLoadProfile(route, instance.demands)),
+    capacity: instance.vehicle_capacity ?? null,
+    schedule,
+    arcCost: arcCost || (() => null),
+    arcCostNote,
+    timeDependent,
+  };
+}
+
+function viewerWindowText(instance, node) {
+  const window = instance.time_windows?.[node];
+  return Array.isArray(window) ? `[${formatViewerNumber(Number(window[0]))}, ${formatViewerNumber(Number(window[1]))}]` : "";
+}
+
+// What a node is: { title, rows: [[label, value]] }, shown as a tooltip on
+// hover and kept under the drawing on click.
+function describeViewerNode(node, context) {
+  const { instance } = context;
+  const rows = [];
+  const windowText = viewerWindowText(instance, node);
+  const point = instance.coordinates?.[node];
+  const coordinates = Array.isArray(point) ? `${formatViewerNumber(Number(point[0]))}, ${formatViewerNumber(Number(point[1]))}` : "";
+  if (node === context.depot) {
+    rows.push(["Routes", String(context.routes.length)]);
+    if (context.capacity != null) rows.push(["Vehicle capacity", formatViewerNumber(Number(context.capacity))]);
+    if (windowText) rows.push(["Opening window", windowText]);
+    if (coordinates) rows.push(["Coordinates", coordinates]);
+    return { title: `Depot · node ${node}`, rows };
+  }
+  const place = context.membership.get(node);
+  const demand = Number(instance.demands?.[node]) || 0;
+  if (place) {
+    const route = context.routes[place.route];
+    const load = context.loads[place.route];
+    rows.push(["Route", `Route ${place.route + 1} · stop ${place.position + 1} of ${route.length}`]);
+    rows.push(["Demand", formatViewerNumber(demand)]);
+    rows.push(["Load after this stop", `${formatViewerNumber(load.afterStop[place.position])} of ${formatViewerNumber(load.total)} still on board`]);
+    if (context.capacity != null) rows.push(["Route load", `${formatViewerNumber(load.total)} of capacity ${formatViewerNumber(Number(context.capacity))}`]);
+  } else {
+    rows.push(["Route", "Not visited by this solution"]);
+    rows.push(["Demand", formatViewerNumber(demand)]);
+  }
+  if (windowText) rows.push(["Time window", windowText]);
+  if (Array.isArray(instance.service_times)) rows.push(["Service time", formatViewerNumber(Number(instance.service_times[node]) || 0)]);
+  const stop = place ? context.schedule?.[place.route]?.stops?.[place.position] : null;
+  if (stop && stop.node === node) {
+    rows.push(["Arrival", formatViewerNumber(stop.arrival)]);
+    if (stop.start > stop.arrival) rows.push(["Waiting", formatViewerNumber(stop.start - stop.arrival)]);
+    rows.push(["Departure", formatViewerNumber(stop.departure)]);
+  }
+  if (coordinates) rows.push(["Coordinates", coordinates]);
+  return { title: `Customer ${node}`, rows };
+}
+
+// What an arc of a route is. `leg` counts from the depot: leg 0 leaves it, leg
+// `route.length` returns to it.
+function describeViewerArc(routeIndex, leg, context, { exact = false } = {}) {
+  const route = context.routes[routeIndex];
+  if (!route || leg < 0 || leg > route.length) return null;
+  const from = leg === 0 ? context.depot : route[leg - 1];
+  const to = leg === route.length ? context.depot : route[leg];
+  const name = (node) => (node === context.depot ? "depot" : String(node));
+  const load = context.loads[routeIndex];
+  const rows = [["Route", `Route ${routeIndex + 1} · leg ${leg + 1} of ${route.length + 1}`]];
+  const stops = context.schedule?.[routeIndex];
+  const leaves = stops ? (leg === 0 ? stops.departure : stops.stops[leg - 1]?.departure) : null;
+  const reaches = stops ? (leg === route.length ? stops.returnArrival : stops.stops[leg]?.arrival) : null;
+  if (context.timeDependent) {
+    // A time-dependent arc has no single cost: what the solution pays is the travel time at its own departure.
+    if (Number.isFinite(leaves) && Number.isFinite(reaches)) rows.push(["Travel time", `${formatViewerNumber(reaches - leaves)} at this departure`]);
+    else rows.push(["Travel time", "Depends on the departure time"]);
+  } else {
+    const cost = context.arcCost(from, to);
+    // Hovering rounds; the pinned details give the value as the instance stores it.
+    rows.push(["Arc cost", Number.isFinite(cost) ? (exact ? String(cost) : formatViewerNumber(cost, 3)) : context.arcCostNote || "Not available"]);
+  }
+  rows.push(["Load on board", `${formatViewerNumber(leg === 0 ? load.total : load.afterStop[leg - 1])} of ${formatViewerNumber(load.total)}`]);
+  if (Number.isFinite(leaves)) rows.push([`Leaves ${name(from)}`, formatViewerNumber(leaves)]);
+  if (Number.isFinite(reaches)) rows.push([`Reaches ${name(to)}`, formatViewerNumber(reaches)]);
+  return { title: `Arc ${name(from)} → ${name(to)}`, from, to, rows };
+}
+
+function renderViewerFeature(feature) {
+  if (!feature) return "";
+  return `<div class="viewer-feature-title">${escapeHtml(feature.title)}</div><dl class="viewer-feature-rows">${feature.rows
+    .map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`)
+    .join("")}</dl>`;
+}
+
+// Round tick values across [low, high]: steps of 1, 2 or 5 times a power of ten.
+function niceTicks(low, high, target = 6) {
+  const span = high - low;
+  if (!(span > 0)) return [low];
+  const power = 10 ** Math.floor(Math.log10(span / target));
+  // The round step whose tick count comes closest to the one asked for.
+  const step = [1, 2, 5, 10]
+    .map((factor) => factor * power)
+    .reduce((best, candidate) => (Math.abs(span / candidate - target) < Math.abs(span / best - target) ? candidate : best));
+  const ticks = [];
+  for (let tick = Math.ceil(low / step) * step; tick <= high + step * 1e-9; tick += step) ticks.push(Number(tick.toPrecision(12)));
+  return ticks;
+}
+
+const GANTT_SOURCE_NOTES = {
+  td: "Times of the published schedule: each route leaves at its earliest optimal departure.",
+  checker: "Times of the checker's schedule published with this BKS: each route leaves when the depot opens.",
+  computed: "Earliest-start schedule computed here from the instance's arc costs, time windows and service times: each route leaves when the depot opens.",
+};
+
+// The routes of a solution with time windows as a Gantt chart: one row per
+// route in its own colour, a thin line for the time away from the depot, a
+// light bar while the vehicle waits for a window to open, a solid bar while it
+// serves. The window of a stop is drawn when the stop is pointed at; drawing
+// every window at once buries the bars under overlapping bands.
+function renderRouteGantt(schedule, hiddenRoutes = new Set()) {
+  const rows = (schedule || []).map((route, index) => ({ route, index })).filter(({ route, index }) => route && !hiddenRoutes.has(index));
+  if (rows.length === 0) return "";
+  const start = minOf(rows.map(({ route }) => route.departure));
+  const end = maxOf(rows.map(({ route }) => route.returnArrival));
+  const span = end - start > 0 ? end - start : 1;
+  const dense = rows.length > 40;
+  const rowHeight = dense ? 10 : 18;
+  const rowGap = dense ? 3 : 6;
+  const left = 44;
+  const right = 14;
+  const top = 8;
+  const plotWidth = VIEWER_WIDTH - left - right;
+  const bodyHeight = rows.length * (rowHeight + rowGap);
+  const height = top + bodyHeight + 26;
+  const x = (time) => left + ((time - start) / span) * plotWidth;
+  const number = (value) => Number(value.toFixed(2));
+  const ticks = niceTicks(start, end)
+    .map((tick) => `<line class="gantt-grid" x1="${number(x(tick))}" x2="${number(x(tick))}" y1="${top}" y2="${top + bodyHeight}" /><text class="gantt-tick" x="${number(x(tick))}" y="${top + bodyHeight + 16}" text-anchor="middle">${escapeHtml(formatViewerNumber(tick, 0))}</text>`)
+    .join("");
+  const body = rows
+    .map(({ route, index }, row) => {
+      const y = top + row * (rowHeight + rowGap);
+      const middle = y + rowHeight / 2;
+      const color = PALETTE[index % PALETTE.length];
+      const stops = route.stops
+        .map((stop, position) => {
+          const wait = stop.start > stop.arrival
+            ? `<rect class="gantt-wait" x="${number(x(stop.arrival))}" y="${number(y + rowHeight * 0.25)}" width="${number(Math.max(x(stop.start) - x(stop.arrival), 0.5))}" height="${number(rowHeight * 0.5)}" style="fill:${color}" />`
+            : "";
+          const serviceWidth = Math.max(x(stop.departure) - x(stop.start), 1.5);
+          // A wider transparent target: a service of a few seconds is a hairline on a day-long axis.
+          const hitStart = Math.min(x(stop.arrival), x(stop.start) - 3);
+          const hitWidth = Math.max(x(stop.departure) - hitStart, 7);
+          return `<g class="gantt-stop" data-node="${stop.node}" data-gantt-route="${index}" data-gantt-stop="${position}">${wait}<rect class="gantt-service" x="${number(x(stop.start))}" y="${y}" width="${number(serviceWidth)}" height="${rowHeight}" rx="1.5" style="fill:${color}" /><rect class="gantt-hit" x="${number(hitStart)}" y="${y}" width="${number(hitWidth)}" height="${rowHeight}" fill="transparent" /></g>`;
+        })
+        .join("");
+      return `<g class="gantt-row"><text class="gantt-label" x="${left - 8}" y="${number(middle)}" text-anchor="end" dominant-baseline="central">R${index + 1}</text><line class="gantt-travel" x1="${number(x(route.departure))}" x2="${number(x(route.returnArrival))}" y1="${number(middle)}" y2="${number(middle)}" style="stroke:${color}" />${stops}</g>`;
+    })
+    .join("");
+  return `<svg class="route-gantt" viewBox="0 0 ${VIEWER_WIDTH} ${height}" role="img" aria-label="Gantt chart of the routes: service and waiting over time" data-gantt-start="${start}" data-gantt-span="${span}" data-gantt-left="${left}" data-gantt-plot="${plotWidth}" data-gantt-top="${top}" data-gantt-body="${bodyHeight}">${ticks}<rect class="gantt-window" data-gantt-window x="0" y="${top}" width="0" height="${bodyHeight}" visibility="hidden" />${body}</svg>`;
+}
+
+function renderRouteGanttCard(scheduleInfo, hiddenRoutes) {
+  if (!scheduleInfo?.routes) return "";
+  const chart = renderRouteGantt(scheduleInfo.routes, hiddenRoutes);
+  if (!chart) return "";
+  return `<section class="mini-card gantt-card" data-gantt-card>
+      <div class="gantt-head"><h3>Route schedule</h3><button type="button" class="mini-link" data-download-gantt>Download SVG</button></div>
+      <div class="gantt-legend" aria-hidden="true"><span><i class="gantt-key gantt-key-service"></i>service</span><span><i class="gantt-key gantt-key-wait"></i>waiting</span><span><i class="gantt-key gantt-key-travel"></i>away from the depot</span><span><i class="gantt-key gantt-key-window"></i>time window of the stop pointed at</span></div>
+      <div class="viewer-frame gantt-frame" data-gantt-frame>${chart}<div class="viewer-tooltip" data-viewer-tooltip hidden></div></div>
+      <p class="meta-line">${escapeHtml(GANTT_SOURCE_NOTES[scheduleInfo.source] || "")}${scheduleInfo.unit ? ` Times in ${escapeHtml(scheduleInfo.unit)}.` : ""}</p>
+    </section>`;
+}
+
+// The schedule of the displayed BKS, from the most authoritative source there is.
+async function resolveViewerSchedule(entry, instance, bksData, timeDependent) {
+  const fromTd = scheduleFromTdSchedules(entry?.td_schedules);
+  if (fromTd) return { routes: fromTd, source: "td", unit: "" };
+  if (timeDependent || !Array.isArray(instance?.time_windows)) return null;
+  if (entry?.timeline_path && entry.timeline_clock === "checker") {
+    try {
+      const timeline = await fetchJsonMemo(payloadSidecarHref(entry.timeline_path));
+      const routes = scheduleFromTimeline(timeline);
+      if (routes) return { routes, source: "checker", unit: timeline.time_unit === "s" ? "seconds" : "" };
+    } catch (error) {
+      console.warn("Unable to load the route timeline", error);
+    }
+  }
+  const computed = earliestStartSchedule(bksData?.routes, instance.arc_costs, instance.time_windows, instance.service_times, Number(instance.depot || 0));
+  return computed ? { routes: computed, source: "computed", unit: "" } : null;
+}
+
+// A drawing as a file that stands on its own: the colours are CSS variables of
+// this site, the constant-width strokes and constant-size nodes are styled from
+// its stylesheet, and none of that follows the SVG out of the page. Every
+// element gets its computed paint written on it, in the units of the drawing.
+function serializeSvgForDownload(svg, title) {
+  const box = svg.viewBox.baseVal;
+  const screen = svg.getBoundingClientRect();
+  const unitsPerPixel = screen.width > 0 ? box.width / screen.width : 1;
+  const nodeScale = Number(svg.style.getPropertyValue("--node-scale")) || 1;
+  const clone = svg.cloneNode(true);
+  const originals = svg.querySelectorAll("*");
+  const copies = clone.querySelectorAll("*");
+  const drop = [];
+  originals.forEach((element, index) => {
+    const copy = copies[index];
+    if (element.matches(".arc-hit, .gantt-hit, [data-gantt-window]")) {
+      drop.push(copy);
+      return;
+    }
+    if (!(element instanceof SVGGraphicsElement) || element.tagName === "g") {
+      copy.removeAttribute("style");
+      return;
+    }
+    const style = getComputedStyle(element);
+    copy.removeAttribute("style");
+    copy.setAttribute("fill", style.fill);
+    if (style.stroke !== "none") {
+      const width = parseFloat(style.strokeWidth) || 0;
+      copy.setAttribute("stroke", style.stroke);
+      copy.setAttribute("stroke-width", String(Number((style.vectorEffect === "non-scaling-stroke" ? width * unitsPerPixel : width).toFixed(3))));
+    }
+    if (style.opacity !== "1") copy.setAttribute("opacity", style.opacity);
+    if (style.fillOpacity !== "1") copy.setAttribute("fill-opacity", style.fillOpacity);
+    if (style.strokeOpacity !== "1") copy.setAttribute("stroke-opacity", style.strokeOpacity);
+    copy.removeAttribute("vector-effect");
+    if (element.tagName === "text") {
+      copy.setAttribute("font-family", style.fontFamily);
+      copy.setAttribute("font-size", style.fontSize);
+    }
+    const node = element.parentElement?.closest?.(".viewer-node");
+    if (node && nodeScale !== 1) {
+      const cx = node.dataset.cx;
+      const cy = node.dataset.cy;
+      copy.setAttribute("transform", `translate(${cx} ${cy}) scale(${Number(nodeScale.toFixed(4))}) translate(${-cx} ${-cy})`);
+    }
+  });
+  drop.forEach((element) => element.remove());
+  const background = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  background.setAttribute("x", String(box.x));
+  background.setAttribute("y", String(box.y));
+  background.setAttribute("width", String(box.width));
+  background.setAttribute("height", String(box.height));
+  background.setAttribute("fill", getComputedStyle(svg).backgroundColor);
+  clone.insertBefore(background, clone.firstChild);
+  if (title) {
+    const titleElement = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    titleElement.textContent = title;
+    clone.insertBefore(titleElement, clone.firstChild);
+  }
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", String(Math.round(screen.width)));
+  clone.setAttribute("height", String(Math.round(screen.height)));
+  clone.removeAttribute("class");
+  clone.removeAttribute("style");
+  clone.removeAttribute("tabindex");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}\n`;
+}
+
+// Wires one rendering of the record's drawings. `viewer` outlives the
+// rendering (the page redraws itself on every option change): it holds the
+// view, the selection and the context that describes nodes and arcs.
+function setupInstanceViewer(root, viewer, hooks = {}) {
+  const frame = root.querySelector("[data-viewer]");
+  const svg = frame?.querySelector("svg");
+  if (!frame || !svg) return;
+  const details = root.querySelector("[data-viewer-details]");
+  const ganttFrame = root.querySelector("[data-gantt-frame]");
+  const gantt = ganttFrame?.querySelector("svg");
+
+  const applyView = () => {
+    const view = viewer.view;
+    svg.setAttribute("viewBox", `${Number(view.x.toFixed(3))} ${Number(view.y.toFixed(3))} ${Number(view.w.toFixed(3))} ${Number(view.h.toFixed(3))}`);
+    // Node markers keep their size on screen: they are drawn for the full view and shrink as the view narrows.
+    svg.style.setProperty("--node-scale", String(view.w / VIEWER_WIDTH));
+    frame.classList.toggle("zoomed", view.w < VIEWER_WIDTH - 0.5);
+    const reset = frame.querySelector('[data-view-zoom="reset"]');
+    if (reset) reset.disabled = view.w >= VIEWER_WIDTH - 0.5;
+  };
+  const drawingPoint = (event) => {
+    const box = svg.getBoundingClientRect();
+    return {
+      x: viewer.view.x + ((event.clientX - box.left) / box.width) * viewer.view.w,
+      y: viewer.view.y + ((event.clientY - box.top) / box.height) * viewer.view.h,
+    };
+  };
+  const zoomAtCentre = (factor) => {
+    viewer.view = zoomViewerView(viewer.view, factor, viewer.view.x + viewer.view.w / 2, viewer.view.y + viewer.view.h / 2);
+    applyView();
+  };
+  const resetView = () => {
+    viewer.view = clampViewerView({ x: 0, y: 0, w: VIEWER_WIDTH });
+    applyView();
+  };
+
+  frame.querySelectorAll("[data-view-zoom]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.viewZoom === "in") zoomAtCentre(1.5);
+      else if (button.dataset.viewZoom === "out") zoomAtCentre(1 / 1.5);
+      else resetView();
+    });
+  });
+  // A plain wheel scrolls the page, as it does everywhere else on it; with Ctrl
+  // (which is also what a trackpad pinch sends) it zooms on the cursor.
+  svg.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const point = drawingPoint(event);
+    viewer.view = zoomViewerView(viewer.view, Math.exp(-event.deltaY * 0.0022), point.x, point.y);
+    applyView();
+  }, { passive: false });
+  svg.addEventListener("dblclick", (event) => {
+    const point = drawingPoint(event);
+    viewer.view = zoomViewerView(viewer.view, event.shiftKey ? 1 / 2 : 2, point.x, point.y);
+    applyView();
+  });
+  svg.addEventListener("keydown", (event) => {
+    const step = viewer.view.w * 0.15;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (event.key === "+" || event.key === "=") zoomAtCentre(1.5);
+    else if (event.key === "-" || event.key === "_") zoomAtCentre(1 / 1.5);
+    else if (event.key === "0") resetView();
+    else if (moves[event.key]) {
+      viewer.view = clampViewerView({ ...viewer.view, x: viewer.view.x + moves[event.key][0], y: viewer.view.y + moves[event.key][1] });
+      applyView();
+    } else return;
+    event.preventDefault();
+  });
+
+  // Dragging pans. A press that does not travel is a click, and selects.
+  let drag = null;
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    drag = { id: event.pointerId, clientX: event.clientX, clientY: event.clientY, view: viewer.view, moved: false };
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.clientX;
+    const dy = event.clientY - drag.clientY;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      svg.setPointerCapture?.(event.pointerId);
+      frame.classList.add("panning");
+      hideTooltip(frame);
+    }
+    const box = svg.getBoundingClientRect();
+    viewer.view = clampViewerView({ ...drag.view, x: drag.view.x - (dx / box.width) * drag.view.w, y: drag.view.y - (dy / box.height) * drag.view.h });
+    applyView();
+  });
+  const endDrag = (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    viewer.justPanned = drag.moved;
+    drag = null;
+    frame.classList.remove("panning");
+  };
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+
+  // What an element of either drawing stands for.
+  const featureOf = (target) => {
+    const arc = target.closest?.(".arc-hit");
+    if (arc) return { kind: "arc", route: Number(arc.dataset.arcRoute), leg: Number(arc.dataset.arcLeg) };
+    const node = target.closest?.("[data-node]");
+    if (node) return { kind: "node", node: Number(node.dataset.node) };
+    return null;
+  };
+  const describe = (feature, exact = false) => {
+    if (!feature || !viewer.context) return null;
+    return feature.kind === "arc"
+      ? describeViewerArc(feature.route, feature.leg, viewer.context, { exact })
+      : describeViewerNode(feature.node, viewer.context);
+  };
+
+  function hideTooltip(host) {
+    const tooltip = host.querySelector("[data-viewer-tooltip]");
+    if (tooltip) tooltip.hidden = true;
+  }
+  const showTooltip = (host, event, feature) => {
+    const tooltip = host.querySelector("[data-viewer-tooltip]");
+    const described = describe(feature);
+    if (!tooltip || !described) return;
+    tooltip.innerHTML = renderViewerFeature(described);
+    tooltip.hidden = false;
+    // Beside the cursor: to its left near the right edge of the drawing, above it
+    // when there is no room left in the window below. It may hang out of a short
+    // drawing (a Gantt of two routes) rather than sit on what is pointed at.
+    const box = host.getBoundingClientRect();
+    const x = event.clientX - box.left;
+    const y = event.clientY - box.top;
+    const width = tooltip.offsetWidth;
+    const height = tooltip.offsetHeight;
+    const fitsBelow = event.clientY + 14 + height <= window.innerHeight - 4;
+    const fitsAbove = event.clientY - height - 12 >= 4;
+    tooltip.style.left = `${Math.max(4, x + 14 + width > box.width ? x - width - 12 : x + 14)}px`;
+    tooltip.style.top = `${fitsBelow || !fitsAbove ? y + 14 : y - height - 12}px`;
+  };
+
+  // The time window of the Gantt stop pointed at, as a band behind its row.
+  const showGanttWindow = (stopElement) => {
+    const band = gantt?.querySelector("[data-gantt-window]");
+    if (!band) return;
+    const window = stopElement ? viewer.context?.instance.time_windows?.[Number(stopElement.dataset.node)] : null;
+    if (!Array.isArray(window)) {
+      band.setAttribute("visibility", "hidden");
+      return;
+    }
+    const start = Number(gantt.dataset.ganttStart);
+    const span = Number(gantt.dataset.ganttSpan);
+    const left = Number(gantt.dataset.ganttLeft);
+    const plot = Number(gantt.dataset.ganttPlot);
+    const from = Math.max(left, left + ((Number(window[0]) - start) / span) * plot);
+    const to = Math.min(left + plot, left + ((Number(window[1]) - start) / span) * plot);
+    const row = stopElement.querySelector(".gantt-service");
+    band.setAttribute("x", String(from));
+    band.setAttribute("width", String(Math.max(to - from, 1)));
+    band.setAttribute("y", row.getAttribute("y"));
+    band.setAttribute("height", row.getAttribute("height"));
+    band.setAttribute("visibility", "visible");
+  };
+
+  const applySelection = () => {
+    const selection = viewer.selection;
+    root.querySelectorAll(".viewer-selected").forEach((element) => element.classList.remove("viewer-selected"));
+    if (selection?.kind === "node") {
+      root.querySelectorAll(`[data-node="${selection.node}"]`).forEach((element) => element.classList.add("viewer-selected"));
+    } else if (selection?.kind === "arc") {
+      svg.querySelector(`.arc-hit[data-arc-route="${selection.route}"][data-arc-leg="${selection.leg}"]`)?.classList.add("viewer-selected");
+    }
+    if (!details) return;
+    const described = describe(selection, true);
+    details.innerHTML = described
+      ? `<div class="viewer-details-head"><h3>Selected</h3><button type="button" class="mini-link" data-viewer-clear>Clear</button></div>${renderViewerFeature(described)}`
+      : '<p class="meta-line">Point at a customer or an arc for its details; click to keep them here. Drag the drawing to move it; use the buttons, a double-click or Ctrl + wheel to zoom.</p>';
+    details.querySelector("[data-viewer-clear]")?.addEventListener("click", () => {
+      viewer.selection = null;
+      applySelection();
+    });
+  };
+  viewer.refresh = applySelection;
+
+  const wire = (host, drawing) => {
+    if (!host || !drawing) return;
+    drawing.addEventListener("pointermove", (event) => {
+      if (drag?.moved) return;
+      const feature = featureOf(event.target);
+      if (!feature) {
+        hideTooltip(host);
+        if (drawing === gantt) showGanttWindow(null);
+        return;
+      }
+      if (drawing === gantt) showGanttWindow(event.target.closest(".gantt-stop"));
+      if (feature.kind === "arc") hooks.onArcNeeded?.();
+      showTooltip(host, event, feature);
+    });
+    drawing.addEventListener("pointerleave", () => {
+      hideTooltip(host);
+      if (drawing === gantt) showGanttWindow(null);
+    });
+    drawing.addEventListener("click", (event) => {
+      if (viewer.justPanned) {
+        viewer.justPanned = false;
+        return;
+      }
+      const feature = featureOf(event.target);
+      // A click on the background keeps the selection: it is how a drag that did not move ends, too.
+      if (!feature) return;
+      viewer.selection = feature;
+      applySelection();
+      if (feature.kind === "arc") {
+        hooks.onArcNeeded?.();
+        const arc = describeViewerArc(feature.route, feature.leg, viewer.context);
+        if (arc) hooks.onArcSelected?.(arc.from, arc.to);
+      }
+    });
+  };
+  wire(frame, svg);
+  wire(ganttFrame, gantt);
+
+  root.querySelector("[data-download-svg]")?.addEventListener("click", () => hooks.onDownload?.(svg, "view"));
+  root.querySelector("[data-download-gantt]")?.addEventListener("click", () => gantt && hooks.onDownload?.(gantt, "schedule"));
+
+  applyView();
+  applySelection();
+}
+
 // The name of the record, as a heading. It used to appear only as the last,
 // 12px crumb of the breadcrumb trail.
 function renderRecordHeader(payload) {
@@ -3666,6 +4314,39 @@ async function renderInstancePage(payload, options = {}) {
   let routeFunctionsData = null;
   let routeFunctionsStatus = "idle";
   const supportsArcFunctions = Boolean(payload.artifact_links.atf_json_path);
+  const timeDependent = TIME_DEPENDENT_PROBLEM_TYPES.has(payload.summary.problem_type);
+  // The interactive drawing: its view and selection outlive each redraw of the page.
+  const viewer = { view: clampViewerView({ x: 0, y: 0, w: VIEWER_WIDTH }), selection: null, context: null, refresh: null };
+  // Arc costs, from wherever this instance keeps them. A matrix in the file is
+  // read directly, Euclidean costs are computed per arc (a 4000-customer matrix
+  // would be 16 million numbers), and a distances sidecar is fetched the first
+  // time an arc is pointed at. A time-dependent arc has no single cost.
+  const arcCosts = { get: () => null, note: timeDependent ? "" : "Not published with this instance", load: null };
+  if (!timeDependent && Array.isArray(rawInstance.arc_costs)) {
+    arcCosts.get = (from, to) => Number(rawInstance.arc_costs[from]?.[to]);
+  } else if (!timeDependent && vrpIsCollection(rawInstance) && rawInstance.arc_costs_source?.model === "euclidean") {
+    const decimals = vrpCollectionDecimals(rawInstance);
+    arcCosts.get = (from, to) => {
+      const a = rawInstance.coordinates?.[from];
+      const b = rawInstance.coordinates?.[to];
+      if (!Array.isArray(a) || !Array.isArray(b)) return null;
+      return from === to ? 0 : Number(Math.hypot(Number(b[0]) - Number(a[0]), Number(b[1]) - Number(a[1])).toFixed(decimals));
+    };
+  } else if (!timeDependent && payload.artifact_links.distances_path) {
+    arcCosts.note = "Loading the cost matrix…";
+    arcCosts.load = async () => {
+      arcCosts.load = null;
+      try {
+        const matrix = await fetchDistancesSidecar(artifactHref(payload.artifact_links.distances_path), payload.artifact_links.distances_sha256, rawInstance);
+        arcCosts.get = (from, to) => Number(matrix[from]?.[to]);
+      } catch (error) {
+        console.warn("Unable to load the distances sidecar", error);
+        arcCosts.note = "The cost matrix could not be loaded";
+      }
+      viewer.refresh?.();
+    };
+  }
+  let scheduleInfo = await resolveViewerSchedule(selectedEntry, rawInstance, selectedBksData, timeDependent);
   const displayOptions = {
     hiddenRoutes: new Set(),
     depotLegMode: usesRoadMetric(payload.summary) ? "full" : "faded",
@@ -3732,19 +4413,18 @@ async function renderInstancePage(payload, options = {}) {
     ].filter(Boolean);
     state.aside.innerHTML = asideCards.join("");
 
-    const routeLegend = Array.isArray(selectedBksData?.routes)
-      ? `<div class="route-legend">${selectedBksData.routes
-          .map(
-            (route, index) =>
-              `<div class="legend-item"><span class="legend-swatch" style="background:${PALETTE[index % PALETTE.length]}"></span><span>Route ${index + 1} · ${route.length} clients</span></div>`,
-          )
-          .join("")}</div>`
+    // The routes are listed, coloured and toggled in the sidebar; only their absence needs saying here.
+    const noRoutesNotice = Array.isArray(selectedBksData?.routes)
+      ? ""
       : `<div class="empty-state">No route overlay is available for this instance.</div>`;
 
     state.stage.innerHTML = `
       <div class="viewer-stage">
         ${renderRecordHeader(payload)}
         ${renderPreviewSvg(instanceData, selectedBksData, selectedEntry, {
+          interactive: true,
+          // The headline is the 2-decimal cost; the binary64 display and the exact fraction are in the BKS card.
+          compactCost: true,
           geometryMeta: mergeGeometryMeta(geometryMeta, selectedRouteGeometryMeta),
           metricVariant: payload.summary.metric_variant,
           viewerRenderMode: selectedRouteGeometryMeta ? "cached_road" : payload.summary.viewer_render_mode,
@@ -3752,10 +4432,8 @@ async function renderInstancePage(payload, options = {}) {
           interactiveArcs: supportsArcFunctions,
           displayOptions,
         })}
-        <section class="mini-card">
-          <h3>Route Legend</h3>
-          ${routeLegend}
-        </section>
+        ${noRoutesNotice}
+        ${Array.isArray(rawInstance.time_windows) ? renderRouteGanttCard(scheduleInfo, displayOptions.hiddenRoutes) : ""}
         ${renderArcFunctionsCard(arcState)}
         ${renderTdScheduleSection(selectedEntry, instanceData, selectedScheduleRoute, routeFunctionsData, selectedEntry?.route_functions_path && routeFunctionsStatus === "idle" ? "loading" : routeFunctionsStatus)}
       </div>`;
@@ -3786,7 +4464,11 @@ async function renderInstancePage(payload, options = {}) {
         const [bks, geometry] = await Promise.all([
           fetchJsonMemo(artifactHref(entry.artifact_path)), routeGeometryMetaForEntry(entry),
         ]);
+        const schedule = await resolveViewerSchedule(entry, rawInstance, bks, timeDependent);
         if (request !== selectionRequest) return;
+        scheduleInfo = schedule;
+        // Routes, legs and stops are numbered per solution: a selection does not carry over.
+        viewer.selection = null;
         selectedIndex = index;
         selectedEntry = entry;
         selectedBksData = bks;
@@ -3859,25 +4541,43 @@ async function renderInstancePage(payload, options = {}) {
       selectedScheduleRoute = Number(event.target.value) || 0;
       renderSelectedState();
     });
+    viewer.context = buildViewerContext({
+      instance: rawInstance,
+      routes: selectedBksData?.routes || [],
+      schedule: scheduleInfo?.routes || null,
+      arcCost: (from, to) => arcCosts.get(from, to),
+      arcCostNote: arcCosts.note,
+      timeDependent,
+    });
+    setupInstanceViewer(state.stage, viewer, {
+      onArcNeeded: () => arcCosts.load?.(),
+      // A time-dependent arc also opens its arrival-time and travel-time functions below the drawing.
+      onArcSelected: async (from, to) => {
+        if (!supportsArcFunctions) return;
+        arcState = { status: "loading", from, to };
+        renderSelectedState();
+        try {
+          const sidecar = await fetchInstanceAtfArcs(payload.artifact_links.atf_json_path);
+          const arc = sidecar.arcs.get(`${from},${to}`);
+          if (!arc) throw new Error(`Arc ${from} → ${to} is missing from the ATF sidecar.`);
+          arcState = { status: "ready", from, to, xs: arc.xs, ys: arc.ys };
+        } catch (error) {
+          arcState = { status: "error", from, to, message: String(error?.message || error) };
+        }
+        renderSelectedState();
+      },
+      onDownload: (svg, kind) => {
+        const name = payload.summary.display_name || payload.title;
+        const objective = selectedEntry?.objective_function || "instance";
+        const label = kind === "schedule" ? "Route schedule" : "Routes";
+        downloadTextFile(
+          `${name}.${objective}.${kind === "schedule" ? "schedule" : "routes"}.svg`,
+          serializeSvgForDownload(svg, `${name} · ${objective} · ${label}`),
+          "image/svg+xml",
+        );
+      },
+    });
     if (supportsArcFunctions) {
-      state.stage.querySelectorAll(".arc-hit").forEach((segment) => {
-        segment.style.cursor = "pointer";
-        segment.addEventListener("click", async () => {
-          const from = Number(segment.dataset.arcFrom);
-          const to = Number(segment.dataset.arcTo);
-          arcState = { status: "loading", from, to };
-          renderSelectedState();
-          try {
-            const sidecar = await fetchInstanceAtfArcs(payload.artifact_links.atf_json_path);
-            const arc = sidecar.arcs.get(`${from},${to}`);
-            if (!arc) throw new Error(`Arc ${from} → ${to} is missing from the ATF sidecar.`);
-            arcState = { status: "ready", from, to, xs: arc.xs, ys: arc.ys };
-          } catch (error) {
-            arcState = { status: "error", from, to, message: String(error?.message || error) };
-          }
-          renderSelectedState();
-        });
-      });
       if (arcState?.status === "ready") {
         const ttf = arcState.ys.map((y, k) => y - arcState.xs[k]);
         attachArcChartHover(state.stage, "atf", arcState.xs, arcState.ys, (t, v) => `t = ${formatScheduleTime(t)} → arrival α(t) = ${formatScheduleTime(v)}`);
@@ -4940,8 +5640,8 @@ async function buildInstanceVrpExport(links, kind) {
   return { filename, text: instanceToVrpText(instance, arcCosts, { edgeWeightType, decimals }) };
 }
 
-function downloadTextFile(filename, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+function downloadTextFile(filename, text, type = "text/plain;charset=utf-8") {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
