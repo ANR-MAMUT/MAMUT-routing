@@ -35,12 +35,16 @@ const window = {
   clearTimeout: () => {},
 };
 const painted = {};
+// One splitter, enough to receive the keyboard handler.
+const splitterHandlers = {};
+const splitter = { dataset: { splitter: "left" }, setAttribute: () => {}, addEventListener: (type, handler) => { splitterHandlers[type] = handler; } };
 const stage = {
   style: { setProperty: (name, value) => { painted[name] = value; } },
   dataset: {},
-  querySelectorAll: () => [],
+  querySelectorAll: (selector) => (selector === "[data-splitter]" ? [splitter] : []),
   dispatchEvent: () => {},
 };
+const press = (key) => splitterHandlers.keydown({ key, shiftKey: false, preventDefault: () => {} });
 new Function("window", fs.readFileSync(process.argv[1], "utf8"))(window);
 const layout = window.MamutLayout;
 const persisted = [];
@@ -61,6 +65,17 @@ resizeTo(1440);
 out.wideAgain = widths();
 out.stateAfter = [controller.state.leftWidth, controller.state.rightWidth];
 
+// The keyboard: a grow step the window does not allow changes nothing, a shrink step is a choice.
+resizeTo(1010);
+out.atLimit = widths();
+press("ArrowRight");
+out.growAtLimit = { painted: widths(), saved: saved() };
+resizeTo(1440);
+out.afterGrowAtLimit = widths();
+press("ArrowLeft");
+out.shrinkStep = { painted: widths(), saved: saved().leftWidth };
+controller.setWidth("left", 414);
+
 // A gesture in the small window is a choice, and is saved as made.
 resizeTo(820);
 controller.setWidth("left", 300);
@@ -78,10 +93,15 @@ console.log(JSON.stringify(out));
 """
 
 node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+# The GUI's copy lives in a submodule: without it that copy is skipped, as in test_shared_frontend_assets.
+PRESENT = [
+    pytest.param(name, marks=pytest.mark.skipif(not path.is_file(), reason=f"{path} is not checked out"))
+    for name, path in sorted(COPIES.items())
+]
 
 
 @node
-@pytest.mark.parametrize("copy", sorted(COPIES))
+@pytest.mark.parametrize("copy", PRESENT)
 def test_a_small_window_narrows_the_panels_without_saving_it(copy: str) -> None:
     result = subprocess.run(["node", "-e", HARNESS, str(COPIES[copy])], capture_output=True, text=True, encoding="utf-8", check=True)
     out = json.loads(result.stdout)
@@ -93,6 +113,12 @@ def test_a_small_window_narrows_the_panels_without_saving_it(copy: str) -> None:
     assert out["persistedWhileNarrow"] == 0
     # The window grows back and so do the panels.
     assert out["wideAgain"] == ["414px", "373px"] and out["stateAfter"] == [414, 373]
+
+    # At 1010 px the limit is 404 px. Pressing "grow" there used to save 404 over the chosen 414.
+    assert out["atLimit"] == ["404px", "373px"]
+    assert out["growAtLimit"] == {"painted": ["404px", "373px"], "saved": {"leftWidth": 414, "rightWidth": 373}}
+    assert out["afterGrowAtLimit"] == ["414px", "373px"]
+    assert out["shrinkStep"] == {"painted": ["398px", "373px"], "saved": 398}
 
     # Dragging a splitter in the small window saves that width, and leaves the other panel's alone.
     assert out["gesture"]["painted"] == ["300px", "328px"]
@@ -106,6 +132,8 @@ def test_a_small_window_narrows_the_panels_without_saving_it(copy: str) -> None:
 
 def test_both_copies_share_the_resize_rule() -> None:
     for path in COPIES.values():
+        if not path.is_file():
+            continue
         source = path.read_text(encoding="utf-8")
         resize = source[source.index('global.addEventListener("resize"'):]
         resize = resize[:resize.index("});")]
