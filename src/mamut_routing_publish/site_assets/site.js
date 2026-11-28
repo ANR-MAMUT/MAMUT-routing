@@ -531,6 +531,13 @@ function displayedCost(entry, { compactCost = false } = {}) {
   return formatCost(value);
 }
 
+// The label of the full binary64 display of a cost. It says "binary64" only
+// when that display differs from the 2-decimal headline, which is when a reader
+// would otherwise wonder why the page shows two different numbers.
+function binary64CostLabel(entry) {
+  return displayedCost(entry) === displayedCost(entry, { compactCost: true }) ? "Cost" : "Cost (binary64)";
+}
+
 function exactFractionHtml(value) {
   const label = value.denominator === "1" ? value.numerator : `${value.numerator} / ${value.denominator}`;
   return `<code class="exact-fraction">${escapeHtml(label)}</code>`;
@@ -602,14 +609,20 @@ function optimalBadgeIconHtml() {
   return `<img class="optimal-badge-icon" src="${siteAssetHref(OPTIMAL_BADGE_ICON_PATH)}" alt="" aria-hidden="true" />`;
 }
 
-function bksLinkChip(formatted, entry) {
+// A BKS cost as the link to its JSON record. A claim of optimality rides on the
+// link (check icon, tooltip), which is why setupCatalogClaimTooltips looks for
+// `.bks-cost-link.optimal`.
+function bksCostLink(entry) {
   const info = claimInfo(entry);
   const icon = info ? optimalBadgeIconHtml() : "";
   const flag = info?.warning ? ' <span class="claim-flag" aria-label="Profile warning">⚠</span>' : "";
-  const title = [info?.title, formatted.title, "Open BKS JSON"].filter(Boolean).join(" · ");
-  const label = `${icon}${formatted.labelHtml}${flag}`;
-  if (!entry.artifact_path) return badgeWithTitleHtml(label, title);
-  return `<a class="bks-link-chip${info ? " optimal" : ""}" href="${artifactHref(entry.artifact_path)}" target="_blank" rel="noopener" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${label}<span class="bks-link-chip-glyph" aria-hidden="true">↗</span>${info ? claimTooltip(info, true) : ""}</a>`;
+  const label = `${icon}${costSpan(displayedCost(entry, { compactCost: true }))}${flag}`;
+  const describes = [info?.title, formatObjectiveBadge(entry).title].filter(Boolean);
+  if (!entry.artifact_path) {
+    return `<span class="bks-cost" title="${escapeHtml(describes.join(" · "))}">${label}</span>`;
+  }
+  const title = [...describes, "Open BKS JSON"].join(" · ");
+  return `<a class="bks-cost bks-cost-link${info ? " optimal" : ""}" href="${artifactHref(entry.artifact_path)}" target="_blank" rel="noopener" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${label}<span class="bks-cost-glyph" aria-hidden="true">↗</span>${info ? claimTooltip(info, true) : ""}</a>`;
 }
 
 function setupCatalogClaimTooltips() {
@@ -629,7 +642,7 @@ function setupCatalogClaimTooltips() {
     active.style.top = `${top}px`;
   };
   function show(event) {
-    const chip = event.target.closest?.(".bks-link-chip.optimal");
+    const chip = event.target.closest?.(".bks-cost-link.optimal");
     const tip = chip?.querySelector(".claim-tooltip[popover]");
     if (!tip?.showPopover || active === tip) return;
     dismiss();
@@ -653,27 +666,16 @@ function setupCatalogClaimTooltips() {
   window.addEventListener("resize", position);
 }
 
+// The one-sentence reading of a BKS value, used as the tooltip of its cost.
 function formatObjectiveBadge(entry) {
   const costPlain = displayedCost(entry, { compactCost: true });
-  const costHtml = costSpan(costPlain);
-  const objective = escapeHtml(entry.objective_function);
   if (isHierarchicalObjective(entry) && entry.num_routes != null) {
-    const routesHtml = `<span class="badge-cost">${escapeHtml(String(entry.num_routes))}</span>`;
-    return {
-      labelHtml: `${objective} · ${routesHtml} / ${costHtml}`,
-      title: `Hierarchical objective: vehicles / cost = ${entry.num_routes} / ${costPlain}`,
-    };
+    return { title: `Hierarchical objective: vehicles / cost = ${entry.num_routes} / ${costPlain}` };
   }
   if (entry.num_routes != null) {
-    return {
-      labelHtml: `${objective} · ${escapeHtml(String(entry.num_routes))} / ${costHtml}`,
-      title: `Mono-cost objective: vehicles / cost = ${entry.num_routes} / ${costPlain}`,
-    };
+    return { title: `Mono-cost objective: vehicles / cost = ${entry.num_routes} / ${costPlain}` };
   }
-  return {
-    labelHtml: `${objective} · ${costHtml}`,
-    title: `Mono-cost objective: cost = ${costPlain}`,
-  };
+  return { title: `Mono-cost objective: cost = ${costPlain}` };
 }
 
 function renderCard(title, body) {
@@ -1048,7 +1050,7 @@ function renderHomePreviewFallback(payload) {
       <p>Open the catalog or workbench to inspect route SVGs and OSM-backed road geometry for published instances.</p>
       <div class="inline-actions">
         <a class="button-link primary" href="${routeHref(payload.workbench_route_path)}">Open Workbench</a>
-        <a class="button-link" href="${routeHref(payload.benchmarks_route_path)}">Browse Benchmarks</a>
+        <a class="button-link" href="${routeHref(payload.benchmarks_route_path)}">Browse benchmarks</a>
       </div>
     </article>
   </div>`;
@@ -1272,6 +1274,78 @@ function renderFamilyCards(families) {
       },
     )
     .join("")}</div>`;
+// Solomon's class letters and horizon types, spelled out next to the code the
+// instance names carry (C101 is class C, type 1).
+const TOPOLOGY_LABELS = { C: "clustered", R: "random", RC: "mixed" };
+const TW_TYPE_LABELS = { 1: "short horizon", 2: "long horizon" };
+
+function codeWithLabel(code, labels) {
+  if (!code) return '<span class="meta-line">—</span>';
+  const label = labels[code];
+  return label ? `${escapeHtml(code)} <span class="cell-gloss">· ${escapeHtml(label)}</span>` : escapeHtml(code);
+}
+
+// hong_kong -> Hong Kong, for display only: links and filters keep the slug.
+function placeLabel(slug) {
+  return String(slug ?? "").split("_").filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+function listedObjectives(items) {
+  const names = new Set();
+  for (const item of items || []) {
+    for (const entry of item.objective_availability || []) names.add(entry.objective_function);
+  }
+  return [...names];
+}
+
+// The BKS columns of an instance table: one line per BKS, routes and cost in
+// columns of their own so a column of costs can be read down. The route count
+// is centred in its column; the cost is right-aligned and, on a family page,
+// ends the row at the right edge of the table.
+// A listing with a single objective names it once, in the caption; only a
+// mixed listing spends a column on it.
+function bksColumns(items) {
+  const showObjective = listedObjectives(items).length > 1;
+  const span = showObjective ? 3 : 2;
+  const lines = (entries, render) => entries.map((entry) => `<div class="bks-line">${render(entry)}</div>`).join("");
+  const routesHtml = (entry) => {
+    if (entry.num_routes == null) return '<span class="meta-line">—</span>';
+    const value = escapeHtml(String(entry.num_routes));
+    // Under a hierarchical objective the fleet size is the first criterion, so it reads as part of the value.
+    return isHierarchicalObjective(entry) ? `<span class="badge-cost">${value}</span>` : value;
+  };
+  return {
+    span,
+    header: `${showObjective ? "<th>Objective</th>" : ""}<th class="table-cell-routes">Routes</th><th class="table-cell-num">BKS cost</th>`,
+    cells(item) {
+      const entries = item.objective_availability || [];
+      if (entries.length === 0) return `<td colspan="${span}" class="table-cell-num"><span class="meta-line">No BKS</span></td>`;
+      const objectiveCell = showObjective ? `<td>${lines(entries, (entry) => badge(entry.objective_function))}</td>` : "";
+      return `${objectiveCell}<td class="table-cell-routes">${lines(entries, routesHtml)}</td><td class="table-cell-num">${lines(entries, bksCostLink)}</td>`;
+    },
+  };
+}
+
+function instanceActionsCell(item) {
+  const workbenchLink = supportsWorkbenchInstance(item)
+    ? `<a class="mini-link" href="${routeHref('/workbench/')}?instance=${encodeURIComponent(item.route_path)}">Workbench</a>`
+    : "";
+  return `<td><div class="inline-actions"><a class="mini-link" href="${routeHref(item.route_path)}">Open</a>${workbenchLink}</div></td>`;
+}
+
+// What sits above an instance table: the objective every listed BKS is measured
+// under, and how the rows behave. Both used to be easy to miss: the objective
+// was repeated inside every row, the hint sat below the last one.
+function renderTableCaption(items, options = {}) {
+  const objectives = listedObjectives(items);
+  const parts = [];
+  if (objectives.length === 1) {
+    parts.push(`<span>BKS objective <a class="badge" href="${routeHref("/objectives/")}" title="How ${escapeHtml(objectives[0])} is evaluated">${escapeHtml(objectives[0])}</a></span>`);
+  }
+  if (options.inspector === true && items.length > 0) {
+    parts.push('<span class="table-caption-hint">Click a row to inspect · ⏎ opens the full record</span>');
+  }
+  return parts.length ? `<div class="table-caption">${parts.join("")}</div>` : "";
 }
 
 function renderInstanceRows(items, options = {}) {
@@ -1279,30 +1353,39 @@ function renderInstanceRows(items, options = {}) {
     return `<div class="empty-state">No instances are present in this slice.</div>`;
   }
   const inspector = options.inspector === true;
-  const actionsHeader = inspector ? "" : "<th>Actions</th>";
-  return `<div class="table-wrap"><table><thead><tr><th>Instance</th><th>Size</th><th>Context</th><th>Objectives</th>${actionsHeader}</tr></thead><tbody>${items
+  // `scope` is the whole listing when `items` is one page of it: the columns
+  // must not change, or hide which family a row is from, as more rows are shown.
+  const scope = options.scope || items;
+  const bks = bksColumns(scope);
+  // A column exists only when it tells the listed rows apart. A listing that
+  // spans families says which family each row is from, and leaves the
+  // family-specific columns (place, Solomon class) to the family pages.
+  const distinct = (read) => new Set(scope.map(read).filter(Boolean)).size;
+  const problemCount = distinct((item) => item.locator?.problem_type);
+  const showFamily = distinct((item) => `${item.locator?.problem_type} ${item.locator?.benchmark_name}`) > 1;
+  const showVariant = distinct((item) => item.locator?.metric_variant) > 1;
+  const showPlace = !showFamily && scope.some((item) => item.place_slug);
+  const showTopology = !showFamily && scope.some((item) => item.historical_topology_type);
+  const showTwType = !showFamily && scope.some((item) => item.historical_tw_type);
+  const header = `<th>Instance</th>${showFamily ? "<th>Family</th>" : ""}${showVariant ? "<th>Variant</th>" : ""}<th class="table-cell-num">Customers</th>${showPlace ? "<th>Place</th>" : ""}${showTopology ? "<th>Topology</th>" : ""}${showTwType ? "<th>TW type</th>" : ""}${bks.header}${inspector ? "" : "<th>Actions</th>"}`;
+  // On a family page the cost is the last column (no actions follow it): see centreRoutesColumn.
+  return `<div class="table-wrap"><table class="instance-table${inspector ? " cost-last" : ""}"><thead><tr>${header}</tr></thead><tbody>${items
     .map((item) => {
-      const contextParts = [item.place_slug, item.historical_topology_type, item.historical_tw_type && `TW${item.historical_tw_type}`].filter(Boolean);
-      const objectiveBadges = item.objective_availability
-        .map((entry) => {
-          const formatted = formatObjectiveBadge(entry);
-          return bksLinkChip(formatted, entry);
-        })
-        .join("");
-      const objectiveCell = objectiveBadges
-        ? `<div class="bks-link-chip-row">${objectiveBadges}</div>`
-        : '<span class="meta-line">No BKS</span>';
       const rowTitle = `${item.instance_id}\n${item.artifact_vrp_json_path}`;
       const vrpHref = artifactHref(item.artifact_vrp_json_path);
       const nameCell = `<a class="vrp-link" href="${vrpHref}" target="_blank" rel="noopener" title="Open ${escapeHtml(item.display_name)}.vrp.json">${escapeHtml(item.display_name)}</a>`;
-      const baseCells = `<td class="table-cell-mono">${nameCell}</td><td class="table-cell-num">${escapeHtml(item.num_customers)}</td><td>${escapeHtml(contextParts.join(" · ")) || '<span class="meta-line">—</span>'}</td><td>${objectiveCell}</td>`;
+      const familyCell = showFamily
+        ? `<td class="table-cell-nowrap">${escapeHtml(item.locator?.benchmark_name ?? "")}${problemCount > 1 ? ` <span class="cell-gloss">· ${escapeHtml(item.locator?.problem_type ?? "")}</span>` : ""}</td>`
+        : "";
+      const variantCell = showVariant ? `<td>${escapeHtml(item.locator?.metric_variant ?? "") || '<span class="meta-line">—</span>'}</td>` : "";
+      const placeCell = showPlace ? `<td>${item.place_slug ? escapeHtml(placeLabel(item.place_slug)) : '<span class="meta-line">—</span>'}</td>` : "";
+      const topologyCell = showTopology ? `<td>${codeWithLabel(item.historical_topology_type, TOPOLOGY_LABELS)}</td>` : "";
+      const twTypeCell = showTwType ? `<td>${codeWithLabel(item.historical_tw_type, TW_TYPE_LABELS)}</td>` : "";
+      const baseCells = `<td class="table-cell-mono">${nameCell}</td>${familyCell}${variantCell}<td class="table-cell-num">${escapeHtml(item.num_customers)}</td>${placeCell}${topologyCell}${twTypeCell}${bks.cells(item)}`;
       if (inspector) {
         return `<tr class="inspector-row" tabindex="0" data-inspect-route="${escapeHtml(item.route_path)}" title="${escapeHtml(rowTitle)}">${baseCells}</tr>`;
       }
-      const workbenchLink = supportsWorkbenchInstance(item)
-        ? `<a class="mini-link" href="${routeHref('/workbench/')}?instance=${encodeURIComponent(item.route_path)}">Workbench</a>`
-        : "";
-      return `<tr title="${escapeHtml(rowTitle)}">${baseCells}<td><div class="inline-actions"><a class="mini-link" href="${routeHref(item.route_path)}">Open</a>${workbenchLink}</div></td></tr>`;
+      return `<tr title="${escapeHtml(rowTitle)}">${baseCells}${instanceActionsCell(item)}</tr>`;
     })
     .join("")}</tbody></table></div>`;
 }
@@ -1359,41 +1442,33 @@ function renderInstanceGroups(items, preserveOrder = false, options = {}) {
       || ga.display_name.localeCompare(gb.display_name)
     );
   });
+  const bks = bksColumns(items);
+  const columnCount = 1 + bks.span + (inspector ? 0 : 1);
   const tbodies = orderedKeys.map((key) => {
     const groupItems = groups.get(key).slice().sort((a, b) =>
       variantSortKey(a.locator.metric_variant) - variantSortKey(b.locator.metric_variant)
     );
     const head = groupItems[0];
-    const headerCell = `<td class="group-header-cell" colspan="4"><span class="group-name">${escapeHtml(head.display_name)}</span><span class="meta-line"> · ${escapeHtml(head.place_slug ?? "")} · n=${escapeHtml(head.num_customers)}</span></td>`;
+    const headMeta = [head.place_slug ? placeLabel(head.place_slug) : "", `${head.num_customers} customers`].filter(Boolean).join(" · ");
+    const headerCell = `<td class="group-header-cell" colspan="${columnCount}"><span class="group-name">${escapeHtml(head.display_name)}</span><span class="group-meta">${escapeHtml(headMeta)}</span></td>`;
     const subRows = groupItems.map((item) => {
-      const objectiveBadges = item.objective_availability
-        .map((entry) => {
-          const formatted = formatObjectiveBadge(entry);
-          return bksLinkChip(formatted, entry);
-        })
-        .join("");
-      const objectiveCell = objectiveBadges
-        ? `<div class="bks-link-chip-row">${objectiveBadges}</div>`
-        : '<span class="meta-line">No BKS</span>';
       const rowTitle = `${item.instance_id}\n${item.artifact_vrp_json_path}`;
       const variantLabel = item.locator.metric_variant ?? "";
       const vrpHref = artifactHref(item.artifact_vrp_json_path);
       const variantCell = variantLabel
         ? `<a class="vrp-link" href="${vrpHref}" target="_blank" rel="noopener" title="Open ${escapeHtml(item.display_name)} (${escapeHtml(variantLabel)}) .vrp.json">${escapeHtml(variantLabel)}</a>`
         : "";
-      const baseCells = `<td class="indent" aria-hidden="true">↳</td><td class="table-cell-mono">${variantCell}</td><td>${objectiveCell}</td>`;
+      // The table takes the whole width: variant on the left, routes in the middle, cost on the right.
+      const baseCells = `<td class="table-cell-mono variant-cell">${variantCell}</td>${bks.cells(item)}`;
       if (inspector) {
         return `<tr class="group-sub inspector-row" tabindex="0" data-inspect-route="${escapeHtml(item.route_path)}" title="${escapeHtml(rowTitle)}">${baseCells}</tr>`;
       }
-      const workbenchLink = supportsWorkbenchInstance(item)
-        ? `<a class="mini-link" href="${routeHref('/workbench/')}?instance=${encodeURIComponent(item.route_path)}">Workbench</a>`
-        : "";
-      return `<tr class="group-sub" title="${escapeHtml(rowTitle)}">${baseCells}<td><div class="inline-actions"><a class="mini-link" href="${routeHref(item.route_path)}">Open</a>${workbenchLink}</div></td></tr>`;
+      return `<tr class="group-sub" title="${escapeHtml(rowTitle)}">${baseCells}${instanceActionsCell(item)}</tr>`;
     }).join("");
     return `<tbody class="group"><tr class="group-header">${headerCell}</tr>${subRows}</tbody>`;
   });
   const actionsHeader = inspector ? "" : "<th>Actions</th>";
-  return `<div class="table-wrap"><table class="grouped-instance-table"><thead><tr><th></th><th>Variant</th><th>Objectives</th>${actionsHeader}</tr></thead>${tbodies.join("")}</table></div>`;
+  return `<div class="table-wrap"><table class="instance-table grouped-instance-table"><thead><tr><th class="variant-cell">Variant</th>${bks.header}${actionsHeader}</tr></thead>${tbodies.join("")}</table></div>`;
 }
 
 function renderHome(payload) {
@@ -1877,7 +1952,7 @@ function renderInspectorPaneShell(item) {
     <div class="inspector-kicker">Inspector</div>
     <div class="inspector-title-row"><span class="inspector-name">${escapeHtml(item.display_name)}</span>${problemChip}${inspectorStatusChip(item)}</div>
     <div class="inspector-preview" data-inspector-preview><div class="inspector-preview-skeleton" aria-hidden="true"></div></div>
-    <div data-inspector-details><div class="meta-line">Loading instance details…</div></div>
+    <div class="inspector-details" data-inspector-details><div class="meta-line">Loading instance details…</div></div>
     <div class="inspector-actions">
       <a class="button-link primary" href="${routeHref(item.route_path)}">Open full record →</a>
       ${workbenchAction}
@@ -1893,26 +1968,26 @@ function renderInspectorDetails(item, payload, preview, rawInstance = null) {
         .map((candidate) => `<button type="button" class="bks-chip${entry && candidate.objective_function === entry.objective_function ? " active" : ""}" data-inspector-objective="${escapeHtml(candidate.objective_function)}">${escapeHtml(candidate.objective_function)}</button>`)
         .join("")}</div>`
     : "";
-  const stats = [
-    [entry ? `BKS · ${entry.objective_function}` : "BKS", entry ? { html: `<strong class="inspector-cost">${escapeHtml(displayedCost(entry, { compactCost: true }))}</strong>` } : "none"],
-    ["Routes", entry?.num_routes ?? "n/a"],
-    ["Customers", summary.num_customers ?? item.num_customers],
-    ["Capacity", summary.vehicle_capacity ?? "n/a"],
-  ];
-  const statCells = stats
-    .map(([label, value]) => `<div><span>${escapeHtml(label)}</span>${typeof value === "object" && value?.html ? value.html : `<strong>${escapeHtml(value)}</strong>`}</div>`)
-    .join("");
+  // One list, label then value, the same shape as every other fact list on the
+  // site. The cost leads and is the only emphasised value.
+  const facts = [];
+  if (entry) {
+    facts.push(["BKS cost", { html: `<strong class="inspector-cost">${escapeHtml(displayedCost(entry, { compactCost: true }))}</strong>` }]);
+    // With several BKS the chips above already name the selected objective.
+    if (entries.length <= 1) facts.push(["Objective", entry.objective_function]);
+    facts.push(["Routes", routesStatValue(entry) || "n/a"]);
+  } else {
+    facts.push(["BKS", "None published"]);
+  }
+  facts.push(["Customers", summary.num_customers ?? item.num_customers]);
+  facts.push(["Capacity", summary.vehicle_capacity ?? "n/a"]);
   // Compact by design: the claim chip in the title row is enough here. The
   // full claim detail (target, solver, campaign) lives on the record page's
   // BKS card. Only the short attribution rows stay.
-  const provenance = [];
-  if (entry?.method) provenance.push(["Method", entry.method]);
-  if (entry?.authors) provenance.push(["Authors", entry.authors]);
+  if (entry?.method) facts.push(["Method", entry.method]);
+  if (entry?.authors) facts.push(["Authors", entry.authors]);
   const claim = claimInfo(entry);
-  if (claim?.warning) provenance.push(["⚠ Profile warning", claim.warning]);
-  const provenanceGrid = provenance.length
-    ? `<div class="inspector-prov">${provenance.map(([key, value]) => `<span>${escapeHtml(key)}</span><span>${escapeHtml(value)}</span>`).join("")}</div>`
-    : "";
+  if (claim?.warning) facts.push(["Profile warning", { html: `<span class="claim-warning">⚠ ${escapeHtml(claim.warning)}</span>` }]);
   const downloads = [
     `<a class="download-chip" href="${artifactHref(item.artifact_vrp_json_path)}" target="_blank" rel="noopener">.vrp.json ↓</a>`,
     renderVrpExportChips(rawInstance, {
@@ -1923,7 +1998,7 @@ function renderInspectorDetails(item, payload, preview, rawInstance = null) {
     }),
     entry?.artifact_path ? `<a class="download-chip" href="${artifactHref(entry.artifact_path)}" target="_blank" rel="noopener">.bks.${escapeHtml(entry.objective_function)}.json ↓</a>` : "",
   ].join("");
-  return `${objectiveChips}<div class="inspector-stats">${statCells}</div>${provenanceGrid}<div class="inline-actions">${downloads}</div>`;
+  return `${objectiveChips}${renderStatGrid(facts)}<div class="inspector-downloads"><h3>Downloads</h3><div class="inline-actions">${downloads}</div></div>`;
 }
 
 async function hydrateInspectorPane(item, preferredObjective = null) {
@@ -3043,6 +3118,24 @@ function renderTdScheduleSection(selectedEntry, instanceData, selectedRouteIndex
     </section>`;
 }
 
+// The name of the record, as a heading. It used to appear only as the last,
+// 12px crumb of the breadcrumb trail.
+function renderRecordHeader(payload) {
+  const summary = payload.summary || {};
+  const solomonClass = summary.historical_topology_type
+    ? `class ${summary.historical_topology_type}${summary.historical_tw_type || ""}`
+    : "";
+  const facts = [
+    summary.problem_type,
+    summary.benchmark_name,
+    summary.metric_variant,
+    summary.place_slug ? placeLabel(summary.place_slug) : "",
+    solomonClass,
+    summary.num_customers != null ? `${summary.num_customers} customers` : "",
+  ].filter(Boolean);
+  return `<header class="record-head"><h1 class="record-title">${escapeHtml(summary.display_name || payload.title)}</h1><p class="record-sub">${facts.map((fact) => escapeHtml(fact)).join(" · ")}</p></header>`;
+}
+
 async function renderInstancePage(payload, options = {}) {
   const inWorkbench = options.inWorkbench === true;
   const pageTitle = inWorkbench ? `Workbench: ${payload.title}` : payload.title;
@@ -3096,7 +3189,9 @@ async function renderInstancePage(payload, options = {}) {
           ["Problem", payload.summary.problem_type],
           ["Family", payload.summary.benchmark_name],
           ["Variant", payload.summary.metric_variant || "historical"],
-          ["Place", payload.summary.place_slug || payload.summary.historical_topology_type || "n/a"],
+          // A classic instance has a class (C1, RC2), not a place: each gets its own row, and only when it exists.
+          ...(payload.summary.place_slug ? [["Place", placeLabel(payload.summary.place_slug)]] : []),
+          ...(payload.summary.historical_topology_type ? [["Class", `${payload.summary.historical_topology_type}${payload.summary.historical_tw_type || ""}`]] : []),
           ["Size", payload.summary.size_bucket],
           ["Customers", payload.summary.num_customers],
           ["Vehicles", payload.summary.num_vehicles ?? payload.summary.num_vehicles_lb ?? "unlimited"],
@@ -3121,7 +3216,7 @@ async function renderInstancePage(payload, options = {}) {
           ${payload.artifact_links.atf_json_path ? `<li><a href="${artifactHref(payload.artifact_links.atf_json_path)}">${escapeHtml(payload.artifact_links.atf_json_path.split("/").pop().replace(/^.*?\.atf\./, "atf."))}</a></li>` : ""}
         </ul><div class="meta-line" style="margin-top:0.8rem">Published ${escapeHtml(payload.snapshot.published_at)} from commit ${escapeHtml(payload.snapshot.source_commit)}</div>`,
       ),
-      renderCard("BKS Selector", `${renderBksSelector(payload.bks_entries, selectedIndex)}${selectedEntry ? `<div class="mini-card" style="margin-top:0.8rem">${renderStatGrid([["Objective", selectedEntry.objective_function], ["Routes", routesStatValue(selectedEntry)], ["Cost", { html: costSpan(displayedCost(selectedEntry), "stat-cost") }], ...evaluationStatRows(selectedEntry), ...optimalityStatRows(selectedEntry), ["Method", selectedEntry.method || 'n/a'], ["Authors", selectedEntry.authors || 'n/a'], ...(selectedEntry.license ? [["License", selectedEntry.license_url ? { html: `<a href="${safeExternalHref(selectedEntry.license_url)}" target="_blank" rel="noopener">${escapeHtml(selectedEntry.license)}</a>` } : selectedEntry.license]] : [])])}<div class="inline-actions" style="margin-top:0.8rem"><a class="mini-link" href="${artifactHref(selectedEntry.artifact_path)}">Download BKS</a></div></div>` : ''}`),
+      renderCard("BKS Selector", `${renderBksSelector(payload.bks_entries, selectedIndex)}${selectedEntry ? `<div class="mini-card" style="margin-top:0.8rem">${renderStatGrid([["Objective", selectedEntry.objective_function], ["Routes", routesStatValue(selectedEntry)], [binary64CostLabel(selectedEntry), { html: costSpan(displayedCost(selectedEntry), "stat-cost") }], ...evaluationStatRows(selectedEntry), ...optimalityStatRows(selectedEntry), ["Method", selectedEntry.method || 'n/a'], ["Authors", selectedEntry.authors || 'n/a'], ...(selectedEntry.license ? [["License", selectedEntry.license_url ? { html: `<a href="${safeExternalHref(selectedEntry.license_url)}" target="_blank" rel="noopener">${escapeHtml(selectedEntry.license)}</a>` } : selectedEntry.license]] : [])])}<div class="inline-actions" style="margin-top:0.8rem"><a class="mini-link" href="${artifactHref(selectedEntry.artifact_path)}">Download BKS</a></div></div>` : ''}`),
       renderCard(
         "Related Links",
         `<ul class="link-list">
@@ -3133,10 +3228,10 @@ async function renderInstancePage(payload, options = {}) {
       renderCard(
         "Actions",
         inWorkbench
-          ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.route_path)}">Open Public Page</a><a class="button-link" href="${routeHref('/benchmarks/')}">Browse Benchmarks</a></div>`
+          ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.route_path)}">Open public page</a><a class="button-link" href="${routeHref('/benchmarks/')}">Browse benchmarks</a></div>`
           : supportsWorkbenchInstance(payload.summary)
-            ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.workbench_route_path)}?instance=${encodeURIComponent(payload.route_path)}">Open In Workbench</a></div>`
-            : `<div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse Benchmarks</a></div>`,
+            ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.workbench_route_path)}?instance=${encodeURIComponent(payload.route_path)}">Open in workbench</a></div>`
+            : `<div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse benchmarks</a></div>`,
       ),
     ].filter(Boolean);
     state.aside.innerHTML = asideCards.join("");
@@ -3152,6 +3247,7 @@ async function renderInstancePage(payload, options = {}) {
 
     state.stage.innerHTML = `
       <div class="viewer-stage">
+        ${renderRecordHeader(payload)}
         ${renderPreviewSvg(instanceData, selectedBksData, selectedEntry, {
           geometryMeta: mergeGeometryMeta(geometryMeta, selectedRouteGeometryMeta),
           metricVariant: payload.summary.metric_variant,
@@ -3583,7 +3679,7 @@ function renderHistoryDetail(payload) {
       ["Instances", payload.counts.instance_count],
       ["BKS", payload.counts.bks_count],
     ])}</article>`,
-    `<article class="mini-card"><h3>Actions</h3><div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse Benchmarks</a><a class="button-link" href="${routeHref('/history/')}">Back to History</a></div></article>`,
+    `<article class="mini-card"><h3>Actions</h3><div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse benchmarks</a><a class="button-link" href="${routeHref('/history/')}">Back to History</a></div></article>`,
   ].join("");
   setStatus(`Loaded snapshot ${payload.snapshot.snapshot_id}`);
 }

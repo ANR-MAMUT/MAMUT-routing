@@ -517,7 +517,7 @@ code,
 }
 
 .claim-badge,
-.bks-link-chip.optimal {
+.bks-cost-link.optimal {
   position: relative;
 }
 
@@ -589,49 +589,34 @@ code,
   font-weight: 500;
 }
 
-.bks-link-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-a.bks-link-chip {
+/* A BKS cost in a table: the number itself links to the BKS JSON. */
+.bks-cost {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+a.bks-cost-link {
+  border-radius: 4px;
+  text-decoration: underline transparent;
+  text-underline-offset: 3px;
+}
+
+a.bks-cost-link:hover,
+a.bks-cost-link:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+/* Says the number is a link that opens elsewhere; quiet until the row is pointed at. */
+.bks-cost-glyph {
   font-size: 11px;
-  letter-spacing: 0.02em;
-  padding: 3px 10px;
-  border-radius: 6px;
-  background: var(--acc-t);
-  color: var(--acc);
+  color: var(--mut);
+  opacity: 0.6;
 }
 
-a.bks-link-chip:hover,
-a.bks-link-chip:focus-visible {
-  background: color-mix(in srgb, var(--acc) 26%, transparent);
-  color: var(--acc);
-}
-
-a.bks-link-chip.optimal {
-  background: var(--gr-t);
-  color: var(--claim-green, var(--gr));
-}
-
-a.bks-link-chip.optimal:hover,
-a.bks-link-chip.optimal:focus-visible {
-  background: var(--claim-green, var(--gr));
-  color: var(--bg);
-}
-
-a.bks-link-chip.optimal:is(:hover, :focus-visible) .claim-flag,
-a.bks-link-chip .badge-cost {
-  color: inherit;
-}
-
-.bks-link-chip-glyph {
-  font-size: 10px;
-  opacity: 0.7;
+tr:hover .bks-cost-glyph,
+a.bks-cost-link:focus-visible .bks-cost-glyph {
+  opacity: 1;
 }
 
 /* ── Forms ───────────────────────────────────────────────────────────────── */
@@ -853,8 +838,86 @@ tbody tr:hover {
   text-underline-offset: 3px;
 }
 
+/* Instance tables: numbers are right-aligned in columns of their own, so a
+   column of costs lines up digit under digit. */
+.instance-table th,
+.instance-table td {
+  padding: 8px;
+  vertical-align: top;
+}
+
+.instance-table th {
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.instance-table .table-cell-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The route count sits in the middle of its column, between the names on the
+   left and the costs against the right edge. */
+.instance-table .table-cell-routes {
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.instance-table td.table-cell-routes {
+  font-size: 13.5px;
+}
+
+.instance-table .table-cell-nowrap {
+  white-space: nowrap;
+}
+
+.instance-table td.table-cell-num {
+  font-size: 13.5px;
+}
+
+.bks-line {
+  min-height: 1.55em;
+}
+
+.instance-table .inline-actions {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.instance-table .mini-link {
+  padding: 0;
+}
+
+/* The spelled-out half of a coded value (C · clustered). */
+.cell-gloss {
+  color: var(--mut);
+}
+
+.table-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 0 10px 10px;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.table-caption > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-caption a.badge:hover,
+.table-caption a.badge:focus-visible {
+  background: color-mix(in srgb, var(--acc) 26%, transparent);
+}
+
 .grouped-instance-table tr.group-header td.group-header-cell {
-  padding: 12px 8px 5px;
+  padding: 14px 10px 5px;
   font-weight: 500;
 }
 
@@ -863,11 +926,23 @@ tbody tr:hover {
   color: var(--ink);
 }
 
-.grouped-instance-table tr.group-sub td.indent {
-  width: 1.4rem;
+.grouped-instance-table .group-meta {
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--mut);
-  text-align: center;
-  user-select: none;
+}
+
+/* Variants are indented under their base instance. The table spans the column:
+   the variant takes the left two fifths, the cost the right two fifths, which
+   puts the route count on the centre line. */
+.grouped-instance-table .variant-cell {
+  padding-left: 26px;
+  width: 40%;
+}
+
+.grouped-instance-table .table-cell-num {
+  width: 40%;
 }
 
 .catalog-results {
@@ -1264,6 +1339,30 @@ tbody tr:hover {
   margin-top: auto;
 }
 
+/* The objective, route count and cost of the displayed BKS: the page's headline figure. */
+.viewer-stage .viewer-toolbar .badge {
+  font-size: 13px;
+  padding: 4px 12px;
+}
+
+/* Record heading of an instance page. */
+.record-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.record-title {
+  margin: 0;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+
+.record-sub {
+  font-size: 13px;
+  color: var(--mut);
+}
+
 /* ── Viewer / instance page ──────────────────────────────────────────────── */
 
 .viewer-stage {
@@ -1469,41 +1568,37 @@ tbody tr:hover {
   border-radius: 6px;
 }
 
-.inspector-stats {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.inspector-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.inspector-stats span {
-  display: block;
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--mut);
-}
-
-.inspector-stats strong {
-  display: block;
-  font-size: 16px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  margin-top: 1px;
-  overflow-wrap: anywhere;
+.inspector-pane .stat-grid {
+  grid-template-columns: 92px 1fr;
+  gap: 7px 14px;
+  align-items: baseline;
 }
 
 .inspector-cost {
-  color: var(--gr);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--gr-text);
+  font-variant-numeric: tabular-nums;
 }
 
-.inspector-prov {
-  display: grid;
-  grid-template-columns: 74px 1fr;
-  gap: 5px 12px;
-  font-size: 11.5px;
+.inspector-downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
-.inspector-prov span:nth-child(odd) {
+.inspector-downloads > h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--mut);
 }
 
@@ -1546,10 +1641,6 @@ button.download-chip {
 button.download-chip[disabled] {
   opacity: 0.6;
   cursor: progress;
-}
-
-.inspector-hint {
-  padding: 12px 8px 0;
 }
 
 tr.inspector-row {
