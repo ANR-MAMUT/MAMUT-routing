@@ -254,9 +254,15 @@ class FamilySummaryCard(BaseModel):
     benchmark_name: BenchmarkName
     route_path: str
     context_route_path: str | None = None
+    #: First paragraph of the family context, the same text the family page
+    #: shows under "Description". It is what tells two family cards apart.
+    context_summary: str | None = None
     metric_variants: list[MetricVariant]
     instance_count: int
     bks_count: int
+    #: Smallest and largest customer count among the family's instances.
+    min_customers: int | None = None
+    max_customers: int | None = None
     supported_objective_functions: list[ObjectiveFunction]
 
 
@@ -3730,18 +3736,25 @@ def _build_problem_index(
             {entry.objective_function for item in family_items for entry in item.bks_entries},
             key=_objective_sort_key,
         )
+        context_section = family_context_sections.get((problem_type, benchmark_name))
+        customer_counts = [item.instance_summary.num_customers for item in family_items]
         family_cards.append(
             FamilySummaryCard(
                 benchmark_name=benchmark_name,
                 route_path=_family_route_path(problem_type, benchmark_name),
                 context_route_path=(
-                    _family_context_route_path(problem_type, benchmark_name)
-                    if (problem_type, benchmark_name) in family_context_sections
+                    _family_context_route_path(problem_type, benchmark_name) if context_section is not None else None
+                ),
+                context_summary=(
+                    _context_summary_from_markdown(context_section.markdown) or None
+                    if context_section is not None
                     else None
                 ),
                 metric_variants=variants,
                 instance_count=len(family_items),
                 bks_count=sum(len(item.bks_entries) for item in family_items),
+                min_customers=min(customer_counts, default=None),
+                max_customers=max(customer_counts, default=None),
                 supported_objective_functions=objectives,
             )
         )

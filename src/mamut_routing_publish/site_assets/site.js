@@ -31,6 +31,7 @@ const state = {
   breadcrumbs: document.getElementById("breadcrumbTrail"),
   layout: document.getElementById("pageLayout"),
   status: document.getElementById("pageStatus"),
+  descriptionExpanded: false,
   catalogFilters: {
     problem: runtimeParams.get("problem") || "",
     family: runtimeParams.get("family") || "",
@@ -431,8 +432,12 @@ function setPage(title, intro, breadcrumbs = [], shell = "catalog") {
     state.layout.dataset.shell = shell;
   }
   if (state.aside) {
-    state.aside.hidden = shell === "home";
-    state.aside.setAttribute("aria-hidden", shell === "home" ? "true" : "false");
+    // "home" and "listing" are single-column shells: the aside is not part of the page.
+    const withoutAside = shell === "home" || shell === "listing";
+    state.aside.classList.remove("aside-fit");
+    state.aside.style.removeProperty("--aside-max");
+    state.aside.hidden = withoutAside;
+    state.aside.setAttribute("aria-hidden", withoutAside ? "true" : "false");
   }
   renderBreadcrumbs(breadcrumbs);
 }
@@ -802,18 +807,21 @@ function renderStatGrid(entries) {
     .join("")}</dl>`;
 }
 
+// The sub-listings of a family (its sizes, places, variants) as a wrap of links
+// with their instance counts: a vertical list spent a line of the column per
+// entry, and a family can have a hundred places.
 function renderSubrouteList(title, entries) {
   if (!entries || entries.length === 0) {
     return "";
   }
   return renderCard(
     title,
-    `<ul class="link-list">${entries
+    `<div class="subroute-chips${entries.length > 12 ? " scroll" : ""}">${entries
       .map(
         (entry) =>
-          `<li><a href="${routeHref(entry.route_path)}">${escapeHtml(entry.label)}</a> <span class="meta-line">${escapeHtml(entry.instance_count)} instances · ${escapeHtml(entry.bks_count)} BKS</span></li>`,
+          `<a class="selector-chip" href="${routeHref(entry.route_path)}" title="${escapeHtml(entry.instance_count)} instances · ${escapeHtml(entry.bks_count)} BKS">${escapeHtml(entry.label)} <span class="chip-count">${escapeHtml(entry.instance_count)}</span></a>`,
       )
-      .join("")}</ul>`,
+      .join("")}</div>`,
   );
 }
 
@@ -832,6 +840,120 @@ function renderFacetList(facets) {
       )
       .join(""),
   );
+}
+
+// ── Filter controls shared by the family pages, the index results and the workbench ──
+
+// A size filter is a range of customer counts, "low-high", or one count.
+// Anything else (an empty string, a stale link) is no filter.
+function parseSizeRange(text) {
+  const match = String(text ?? "").match(/^(\d+)(?:-(\d+))?$/);
+  if (!match) return null;
+  const first = Number(match[1]);
+  const second = match[2] === undefined ? first : Number(match[2]);
+  return { low: Math.min(first, second), high: Math.max(first, second) };
+}
+
+function sizeRangeMatches(text, count) {
+  const range = parseSizeRange(text);
+  return !range || (Number(count) >= range.low && Number(count) <= range.high);
+}
+
+// A size range as a slider with two thumbs. It steps over the sizes that exist
+// (25, 50, 100, 200, ...), not over every integer: a published family has a few
+// sizes spread over two orders of magnitude, and a linear scale would put most
+// of them within a few pixels of each other.
+function renderRangeFilter({ key, label, values, selected }) {
+  const sizes = [...new Set((values || []).map(Number).filter(Number.isFinite))].sort((left, right) => left - right);
+  if (sizes.length < 2) return "";
+  const last = sizes.length - 1;
+  const range = parseSizeRange(selected);
+  let lowIndex = 0;
+  let highIndex = last;
+  if (range) {
+    // The thumbs sit on the first and last existing size inside the range.
+    const first = sizes.findIndex((size) => size >= range.low);
+    let lastInside = -1;
+    sizes.forEach((size, index) => { if (size <= range.high) lastInside = index; });
+    if (first !== -1 && lastInside >= first) {
+      lowIndex = first;
+      highIndex = lastInside;
+    } else {
+      lowIndex = highIndex = first === -1 ? last : first;
+    }
+  }
+  const text = range ? (range.low === range.high ? String(range.low) : `${range.low} to ${range.high}`) : `${sizes[0]} to ${sizes[last]}`;
+  const left = (lowIndex / last) * 100;
+  const right = (1 - highIndex / last) * 100;
+  return `<div class="field range-filter" data-range-filter="${escapeHtml(key)}" data-range-values="${sizes.join(",")}"><span>${escapeHtml(label)} <output data-range-output>${escapeHtml(text)}</output></span><div class="range-slider"><div class="range-slider-fill" data-range-fill style="left:${left.toFixed(2)}%;right:${right.toFixed(2)}%"></div><input type="range" min="0" max="${last}" step="1" value="${lowIndex}" data-range-low aria-label="${escapeHtml(label)}: fewest" /><input type="range" min="0" max="${last}" step="1" value="${highIndex}" data-range-high aria-label="${escapeHtml(label)}: most" /></div></div>`;
+}
+
+const CHIP_FILTER_MAX_OPTIONS = 5;
+
+// A filter as a row of toggles while its choices are few enough to read at a
+// glance: one click instead of opening a list, and the choices are on the page
+// before any is made. A longer list stays a select. `options` is
+// [{ value, label, count }]; a control that offers no choice returns "".
+// `withAll: false` is for a choice that always has a value (the problem class
+// and family of the workbench).
+function renderChoiceFilter({ key, label, options, selected, selectAttribute, keepWhenSingle = false, withAll = true }) {
+  if (options.length === 0 || (options.length === 1 && !selected && !keepWhenSingle)) return "";
+  if (options.length > CHIP_FILTER_MAX_OPTIONS) {
+    return `<label class="field"><span>${escapeHtml(label)}</span><select ${selectAttribute}="${escapeHtml(key)}">${withAll ? '<option value="">All</option>' : ""}${options.map((option) => `<option value="${escapeHtml(option.value)}"${option.value === selected ? " selected" : ""}>${escapeHtml(option.label)} (${escapeHtml(option.count)})</option>`).join("")}</select></label>`;
+  }
+  const chip = (value, text, count, active) =>
+    `<button type="button" class="selector-chip${active ? " active" : ""}" data-filter-chip="${escapeHtml(key)}" data-value="${escapeHtml(value)}" aria-pressed="${active ? "true" : "false"}">${escapeHtml(text)}${count == null ? "" : ` <span class="chip-count">${escapeHtml(count)}</span>`}</button>`;
+  return `<div class="field chip-filter" role="group" aria-label="${escapeHtml(label)}"><span>${escapeHtml(label)}</span><div class="chip-row">${withAll ? chip("", "All", null, !selected) : ""}${options.map((option) => chip(option.value, option.label, option.count, option.value === selected)).join("")}</div></div>`;
+}
+
+// Wires the controls above inside `root`: onChange(key, value, focusSelector)
+// fires for a chip click, a select change and a released slider thumb. A change
+// re-renders the controls, so the caller is handed the selector of the control
+// that was used and puts the focus back on it (keyboard users keep their place).
+function bindFilterControls(root, selectAttribute, onChange) {
+  const quoted = (value) => String(value).replace(/["\\]/g, "\\$&");
+  root.querySelectorAll(`[${selectAttribute}]`).forEach((select) => {
+    select.addEventListener("change", () => {
+      const key = select.getAttribute(selectAttribute);
+      onChange(key, select.value, `[${selectAttribute}="${quoted(key)}"]`);
+    });
+  });
+  root.querySelectorAll("[data-filter-chip]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.filterChip;
+      // Clicking the chosen chip again clears it, like its "All" neighbour.
+      const value = button.classList.contains("active") ? "" : button.dataset.value;
+      onChange(key, value, `[data-filter-chip="${quoted(key)}"][data-value="${quoted(value)}"]`);
+    });
+  });
+  root.querySelectorAll("[data-range-filter]").forEach((box) => {
+    const sizes = box.dataset.rangeValues.split(",").map(Number);
+    const last = sizes.length - 1;
+    const low = box.querySelector("[data-range-low]");
+    const high = box.querySelector("[data-range-high]");
+    const fill = box.querySelector("[data-range-fill]");
+    const output = box.querySelector("[data-range-output]");
+    const paint = () => {
+      const lowIndex = Number(low.value);
+      const highIndex = Number(high.value);
+      fill.style.left = `${(lowIndex / last) * 100}%`;
+      fill.style.right = `${(1 - highIndex / last) * 100}%`;
+      output.textContent = lowIndex === highIndex ? String(sizes[lowIndex]) : `${sizes[lowIndex]} to ${sizes[highIndex]}`;
+      // Two thumbs on the last stop: only the lower one can still move, so it goes on top.
+      low.style.zIndex = lowIndex >= last ? "3" : "";
+    };
+    const commit = (thumb) => () => {
+      const lowIndex = Number(low.value);
+      const highIndex = Number(high.value);
+      const value = lowIndex === 0 && highIndex === last ? "" : `${sizes[lowIndex]}-${sizes[highIndex]}`;
+      onChange(box.dataset.rangeFilter, value, `[data-range-filter="${quoted(box.dataset.rangeFilter)}"] [data-range-${thumb}]`);
+    };
+    low.addEventListener("input", () => { if (Number(low.value) > Number(high.value)) low.value = high.value; paint(); });
+    high.addEventListener("input", () => { if (Number(high.value) < Number(low.value)) high.value = low.value; paint(); });
+    low.addEventListener("change", commit("low"));
+    high.addEventListener("change", commit("high"));
+    paint();
+  });
 }
 
 const COLLECTION_FILTER_QUERY_KEYS = {
@@ -855,9 +977,21 @@ function collectionFacetValues(item, key) {
 
 function collectionItemMatchesFacets(item, ignoredKey = null) {
   return Object.keys(COLLECTION_FILTER_QUERY_KEYS).every((key) => {
-    if (key === ignoredKey || !state.collectionFilters[key]) return true;
-    return collectionFacetValues(item, key).includes(state.collectionFilters[key]);
+    const selected = state.collectionFilters[key];
+    if (key === ignoredKey || !selected) return true;
+    // Size is a range of customer counts, not one bucket.
+    if (key === "size_bucket") return sizeRangeMatches(selected, item.num_customers);
+    return collectionFacetValues(item, key).includes(selected);
   });
+}
+
+// A link from before the slider names one size bucket ("n=100"). It becomes the
+// range of customer counts that bucket holds, so it selects the same instances.
+function migrateSizeBucketFilter(payload) {
+  const selected = state.collectionFilters.size_bucket;
+  if (!selected || parseSizeRange(selected)) return;
+  const counts = payload.items.filter((item) => item.locator?.size_bucket === selected).map((item) => item.num_customers).filter(Number.isFinite);
+  state.collectionFilters.size_bucket = counts.length > 0 ? `${minOf(counts)}-${maxOf(counts)}` : "";
 }
 
 function collectionFacetOptions(payload, facet) {
@@ -872,14 +1006,33 @@ function collectionFacetOptions(payload, facet) {
     .sort((left, right) => String(left.label).localeCompare(String(right.label), undefined, { numeric: true }));
 }
 
-function renderCollectionFilterSelect(payload, facet) {
-  const options = collectionFacetOptions(payload, facet);
+// One facet of a family page as the control that suits it: a slider for the
+// size, toggles for a handful of choices, a select for a long list.
+function renderCollectionFilterControl(payload, facet) {
   const selected = state.collectionFilters[facet.key];
+  if (facet.key === "size_bucket") {
+    const values = payload.items.filter((item) => collectionItemMatchesFacets(item, facet.key)).map((item) => item.num_customers);
+    return renderRangeFilter({ key: facet.key, label: "Customers", values, selected });
+  }
+  const options = collectionFacetOptions(payload, facet);
   if (selected && !options.some((option) => option.value === selected)) {
     const sourceOption = (facet.options || []).find((option) => option.value === selected);
     options.push({ value: selected, label: sourceOption?.label || selected, count: 0 });
   }
-  return `<label class="field"><span>${escapeHtml(facet.label)}</span><select data-collection-filter="${escapeHtml(facet.key)}"><option value="">All</option>${options.map((option) => `<option value="${escapeHtml(option.value)}"${state.collectionFilters[facet.key] === option.value ? " selected" : ""}>${escapeHtml(option.label)} (${escapeHtml(option.count)})</option>`).join("")}</select></label>`;
+  // Codes gain their words and places read as names, as in the table beside the filters.
+  const readable = (option) => {
+    if (facet.key === "place_slug") return placeLabel(option.label);
+    if (facet.key === "historical_topology_type" && TOPOLOGY_LABELS[option.value]) return `${option.value} · ${TOPOLOGY_LABELS[option.value]}`;
+    if (facet.key === "historical_tw_type" && TW_TYPE_LABELS[option.value]) return `${option.value} · ${TW_TYPE_LABELS[option.value]}`;
+    return option.label;
+  };
+  return renderChoiceFilter({
+    key: facet.key,
+    label: facet.label,
+    options: options.map((option) => ({ ...option, label: readable(option) })),
+    selected,
+    selectAttribute: "data-collection-filter",
+  });
 }
 
 function collectionSearchMatches(item) {
@@ -982,19 +1135,99 @@ function syncCollectionFilterUrl() {
 function renderCollectionFilterCard(payload, matchingCount) {
   return renderCard(
     "Filter instances",
-    `<div class="collection-filter-grid">${(payload.filter_facets || []).map((facet) => renderCollectionFilterSelect(payload, facet)).join("")}<label class="field"><span>Search</span><input data-collection-search type="search" value="${escapeHtml(state.collectionFilters.search)}" placeholder="Instance or base name" /></label><label class="field"><span>Sort</span><select data-collection-sort><option value="size-name">Size, name</option><option value="name">Name</option><option value="cost">BKS cost</option><option value="routes">Routes</option></select></label></div><p class="meta-line" data-collection-count>${matchingCount} of ${payload.items.length} instances</p><button class="button-link collection-filter-reset" type="button" data-collection-reset>Reset filters</button>`,
+    `<div class="collection-filter-grid">${(payload.filter_facets || []).map((facet) => renderCollectionFilterControl(payload, facet)).join("")}<label class="field"><span>Search</span><input data-collection-search type="search" value="${escapeHtml(state.collectionFilters.search)}" placeholder="Instance or base name" /></label><label class="field"><span>Sort</span><select data-collection-sort><option value="size-name">Size, name</option><option value="name">Name</option><option value="cost">BKS cost</option><option value="routes">Routes</option></select></label></div><div class="collection-filter-foot"><p class="meta-line" data-collection-count>${matchingCount} of ${payload.items.length} instances</p><button class="mini-link" type="button" data-collection-reset>Reset filters</button></div>`,
   );
 }
 
-function renderProblemCards(problems) {
-  return `<div class="problem-grid">${problems
-    .map(
-      (problem) =>
-        `<article class="mini-card"><h3>${escapeHtml(problem.problem_type)}</h3><p>${escapeHtml(problem.family_count)} families · ${escapeHtml(problem.instance_count)} instances · ${escapeHtml(problem.bks_count)} BKS</p><div class="badge-row">${problem.supported_objective_functions
-          .map((objective) => badge(objective))
-          .join("")}</div><div class="inline-actions"><a class="button-link primary" href="${routeHref(problem.route_path)}">Browse ${escapeHtml(problem.problem_type)}</a></div></article>`,
-    )
-    .join("")}</div>`;
+// The four problem classes spelled out: the acronym alone tells a newcomer nothing.
+const PROBLEM_TYPE_NAMES = {
+  CVRP: "Capacitated vehicle routing",
+  VRPTW: "Vehicle routing with time windows",
+  TDVRPTW: "Time-dependent vehicle routing with time windows",
+  TDVRP: "Time-dependent vehicle routing",
+};
+
+// "2 families · 510 instances · 510 BKS", where a line break can only fall
+// between two facts, never between a number and its unit.
+function countLine(parts) {
+  const kept = parts.filter(Boolean);
+  return `<p class="count-line">${kept.map((part, index) => `<span>${escapeHtml(part)}${index < kept.length - 1 ? " ·" : ""}</span>`).join(" ")}</p>`;
+}
+
+function customerRangeText(low, high) {
+  if (low == null || high == null) return "";
+  return low === high ? `${low} customers` : `${low} to ${high} customers`;
+}
+
+// What each problem class adds to plain capacitated routing. The four acronyms
+// differ by exactly these two constraints, which the names alone do not teach.
+const PROBLEM_TYPE_FEATURES = {
+  CVRP: { timeWindows: false, timeDependent: false },
+  VRPTW: { timeWindows: true, timeDependent: false },
+  TDVRPTW: { timeWindows: true, timeDependent: true },
+  TDVRP: { timeWindows: false, timeDependent: true },
+};
+
+// A yes/no cell. The words are for screen readers on a wide screen and for
+// everyone once the columns stack, where a bare tick would mean nothing.
+function featureCell(present, label) {
+  return present
+    ? `<div class="listing-cell-mark"><span class="listing-mark" aria-hidden="true">✓</span><span class="listing-unit"> ${escapeHtml(label)}</span></div>`
+    : `<div class="listing-cell-mark listing-cell-empty"><span class="meta-line" aria-hidden="true">–</span><span class="listing-unit"> no ${escapeHtml(label)}</span></div>`;
+}
+
+// The problem classes, one row each, in the same row list as the families of a
+// problem page. The feature columns exist only while every listed class is one
+// this page knows the constraints of.
+function renderProblemRows(problems) {
+  const showFeatures = problems.length > 0 && problems.every((problem) => PROBLEM_TYPE_FEATURES[problem.problem_type]);
+  const head = `<div class="listing-row listing-row-head" aria-hidden="true"><span>Problem class</span>${showFeatures ? '<span class="listing-cell-mark">Time windows</span><span class="listing-cell-mark">Time-dependent</span>' : ""}<span class="listing-cell-num">Families</span><span class="listing-cell-num">Instances</span><span>Objectives</span><span></span></div>`;
+  const rows = problems
+    .map((problem) => {
+      const fullName = PROBLEM_TYPE_NAMES[problem.problem_type];
+      const features = PROBLEM_TYPE_FEATURES[problem.problem_type];
+      const featureCells = showFeatures
+        ? `${featureCell(features.timeWindows, "time windows")}${featureCell(features.timeDependent, "time-dependent travel times")}`
+        : "";
+      const bksNote = problem.bks_count === problem.instance_count
+        ? ""
+        : `<div class="listing-note">${escapeHtml(problem.bks_count)} BKS</div>`;
+      const objectives = (problem.supported_objective_functions || []).map((objective) => badge(objective, true)).join("");
+      return `<div class="listing-row" role="listitem"><div class="listing-cell-main"><a class="listing-name" href="${routeHref(problem.route_path)}">${escapeHtml(problem.problem_type)}</a>${fullName ? `<p class="listing-summary">${escapeHtml(fullName)}</p>` : ""}</div>${featureCells}<div class="listing-cell-num">${escapeHtml(problem.family_count)}<span class="listing-unit"> ${problem.family_count === 1 ? "family" : "families"}</span></div><div class="listing-cell-num">${escapeHtml(problem.instance_count)}<span class="listing-unit"> instances</span>${bksNote}</div><div class="badge-row">${objectives}</div><span class="listing-chevron" aria-hidden="true">→</span></div>`;
+    })
+    .join("");
+  return `<div class="listing-table problem-listing${showFeatures ? " with-features" : ""}" role="list">${head}${rows}</div>`;
+}
+
+// Which family exists under which problem class, with its instance count. A
+// family such as Poryos2026 lives under all four; the problem pages each show
+// one column of this, and nothing else shows it whole. Every count is a link to
+// that family's page.
+function renderFamilyMatrix(pairs, problems) {
+  const columns = problems.map((problem) => problem.problem_type);
+  const byFamily = new Map();
+  for (const pair of pairs) {
+    if (!byFamily.has(pair.family)) byFamily.set(pair.family, new Map());
+    byFamily.get(pair.family).set(pair.problem, pair);
+  }
+  const families = [...byFamily.keys()].sort(compareCatalogText);
+  if (families.length === 0 || columns.length === 0) return "";
+  const head = `<tr><th scope="col">Family</th>${problems.map((problem) => `<th scope="col" class="matrix-num"><a href="${routeHref(problem.route_path)}">${escapeHtml(problem.problem_type)}</a></th>`).join("")}<th scope="col" class="matrix-num">All</th></tr>`;
+  const rows = families
+    .map((family) => {
+      const cells = columns
+        .map((problem) => {
+          const pair = byFamily.get(family).get(problem);
+          return pair
+            ? `<td class="matrix-num"><a href="${routeHref(pair.routePath)}" title="${escapeHtml(family)} under ${escapeHtml(problem)}: ${escapeHtml(pair.count)} instances">${escapeHtml(pair.count)}</a></td>`
+            : '<td class="matrix-num matrix-empty"><span aria-hidden="true">–</span><span class="visually-hidden">none</span></td>';
+        })
+        .join("");
+      const total = [...byFamily.get(family).values()].reduce((sum, pair) => sum + pair.count, 0);
+      return `<tr><th scope="row">${escapeHtml(family)}</th>${cells}<td class="matrix-num matrix-total">${escapeHtml(total)}</td></tr>`;
+    })
+    .join("");
+  return `<section class="listing-section"><h2 class="listing-heading">Families by problem class</h2><p class="meta-line">Instances of each family under each problem class. A count opens that family.</p><div class="table-wrap"><table class="family-matrix"><thead>${head}</thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function renderHomeStats(payload) {
@@ -1261,19 +1494,73 @@ function activateHomePreviewLibrary(samples) {
   }, HOME_PREVIEW_ROTATION_MS);
 }
 
-function renderFamilyCards(families) {
-  return `<div class="family-grid">${families
-    .map(
-      (family) => {
-        const contextAction = family.context_route_path
-          ? `<a class="button-link" href="${routeHref(family.context_route_path)}">Description</a>`
-          : "";
-        return `<article class="mini-card"><h3>${escapeHtml(family.benchmark_name)}</h3><p>${escapeHtml(family.instance_count)} instances · ${escapeHtml(family.bks_count)} BKS</p><div class="badge-row">${family.metric_variants.map((variant) => badge(variant)).join("")}${family.supported_objective_functions
-          .map((objective) => badge(objective, true))
-          .join("")}</div><div class="inline-actions"><a class="button-link primary" href="${routeHref(family.route_path)}">Open family</a>${contextAction}</div></article>`;
-      },
-    )
-    .join("")}</div>`;
+// Where a customer count falls on a log scale shared by the listed families:
+// 0 at the smallest count on the page, 1 at the largest. Family sizes run from
+// 10 to several thousand customers, so a linear scale would press every small
+// family against the left edge.
+function logScalePosition(value, low, high) {
+  if (!(value > 0) || !(low > 0) || !(high > low)) return 0;
+  return Math.min(1, Math.max(0, Math.log(value / low) / Math.log(high / low)));
+}
+
+// The customer range of one family as a bar on the page's shared scale.
+function renderCustomerRange(family, scale) {
+  const low = family.min_customers;
+  const high = family.max_customers;
+  if (low == null || high == null || !scale) return '<span class="meta-line">—</span>';
+  // A point (a single size) still gets a visible mark.
+  const start = scale.high > scale.low ? logScalePosition(low, scale.low, scale.high) * 100 : 0;
+  const end = scale.high > scale.low ? logScalePosition(high, scale.low, scale.high) * 100 : 100;
+  const width = Math.max(end - start, 2);
+  const left = Math.min(start, 100 - width);
+  const label = low === high ? String(low) : `${low} to ${high}`;
+  return `<div class="range-track"><i style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><div class="family-range-text">${escapeHtml(label)}<span class="listing-unit"> customers</span></div>`;
+}
+
+// The families of a problem class, one row each, with what a reader compares
+// (size, instance count, objective) in aligned columns. A grid of cards made
+// that a hunt across two dimensions. The family name is the row's link and
+// stretches over the whole row; the units are spoken to a screen reader and
+// shown when the columns stack on a narrow screen.
+function renderFamilyRows(families) {
+  const lows = families.map((family) => family.min_customers).filter(Number.isFinite);
+  const highs = families.map((family) => family.max_customers).filter(Number.isFinite);
+  const scale = lows.length > 0 && highs.length > 0 ? { low: minOf(lows), high: maxOf(highs) } : null;
+  const showMetrics = families.some((family) => (family.metric_variants || []).length > 0);
+  const scaleHead = scale && scale.high > scale.low
+    ? `<span class="family-scale-ends"><span>${escapeHtml(scale.low)}</span><span>customers, log scale</span><span>${escapeHtml(scale.high)}</span></span>`
+    : "<span>Customers</span>";
+  const head = `<div class="listing-row listing-row-head" aria-hidden="true"><span>Family</span>${scaleHead}<span class="listing-cell-num">Instances</span>${showMetrics ? "<span>Metrics</span>" : ""}<span>Objective</span><span></span></div>`;
+  const rows = families
+    .map((family) => {
+      const summary = family.context_summary
+        ? `<p class="listing-summary">${renderMarkdownInline(family.context_summary)}</p>`
+        : "";
+      // Only said when it is news: a family whose BKS count is not its instance count.
+      const bksNote = family.bks_count === family.instance_count
+        ? ""
+        : `<div class="listing-note">${escapeHtml(family.bks_count)} BKS</div>`;
+      const metrics = (family.metric_variants || []).map((variant) => badge(variant)).join("");
+      const metricsCell = showMetrics
+        ? `<div class="badge-row${metrics ? "" : " listing-cell-empty"}">${metrics || '<span class="meta-line">—</span>'}</div>`
+        : "";
+      const objectives = (family.supported_objective_functions || []).map((objective) => badge(objective, true)).join("");
+      return `<div class="listing-row" role="listitem"><div class="listing-cell-main"><a class="listing-name" href="${routeHref(family.route_path)}">${escapeHtml(family.benchmark_name)}</a>${summary}</div><div class="family-cell-range">${renderCustomerRange(family, scale)}</div><div class="listing-cell-num">${escapeHtml(family.instance_count)}<span class="listing-unit"> instances</span>${bksNote}</div>${metricsCell}<div class="badge-row">${objectives || '<span class="meta-line">No BKS</span>'}</div><span class="listing-chevron" aria-hidden="true">→</span></div>`;
+    })
+    .join("");
+  return `<div class="listing-table family-listing${showMetrics ? " with-metrics" : ""}" role="list">${head}${rows}</div>`;
+}
+
+// The heading of a problem page: which problem this is, in words, and its totals.
+function renderProblemHeader(payload) {
+  const fullName = PROBLEM_TYPE_NAMES[payload.problem_type];
+  const lows = payload.families.map((family) => family.min_customers).filter(Number.isFinite);
+  const highs = payload.families.map((family) => family.max_customers).filter(Number.isFinite);
+  const range = lows.length > 0 && highs.length > 0 ? customerRangeText(minOf(lows), maxOf(highs)) : "";
+  const families = payload.families.length;
+  return `<header class="record-head"><h1 class="record-title">${escapeHtml(payload.problem_type)}${fullName ? ` <span class="record-title-gloss">${escapeHtml(fullName)}</span>` : ""}</h1>${countLine([`${families} ${families === 1 ? "family" : "families"}`, `${payload.summary.instance_count} instances`, `${payload.summary.bks_count} BKS`, range])}</header>`;
+}
+
 // Solomon's class letters and horizon types, spelled out next to the code the
 // instance names carry (C101 is class C, type 1).
 const TOPOLOGY_LABELS = { C: "clustered", R: "random", RC: "mixed" };
@@ -1635,14 +1922,22 @@ const PUBLIC_CATALOG_OPTION_LABELS = {
   geometry: { road: "Road geometry", straight: "Straight-line" },
 };
 
+function publicCatalogFilterMatches(item, key) {
+  const selected = state.catalogFilters[key];
+  if (!selected) return true;
+  if (key === "size") return sizeRangeMatches(selected, item.num_customers);
+  return publicCatalogValue(item, key) === selected;
+}
+
+// The items a filter chooses among: those the filters before it let through.
+function publicCatalogEligible(items, key) {
+  const earlier = PUBLIC_CATALOG_FILTER_ORDER.slice(0, PUBLIC_CATALOG_FILTER_ORDER.indexOf(key));
+  return items.filter((item) => earlier.every((prior) => publicCatalogFilterMatches(item, prior)));
+}
+
 function publicCatalogOptions(items, key) {
-  const keyIndex = PUBLIC_CATALOG_FILTER_ORDER.indexOf(key);
-  const eligible = items.filter((item) => PUBLIC_CATALOG_FILTER_ORDER.slice(0, keyIndex).every((prior) => {
-    const selected = state.catalogFilters[prior];
-    return !selected || publicCatalogValue(item, prior) === selected;
-  }));
   const counts = new Map();
-  eligible.forEach((item) => {
+  publicCatalogEligible(items, key).forEach((item) => {
     const value = publicCatalogValue(item, key);
     if (value) counts.set(value, (counts.get(value) || 0) + 1);
   });
@@ -1652,12 +1947,24 @@ function publicCatalogOptions(items, key) {
       : String(left.value).localeCompare(String(right.value), undefined, { numeric: true }));
 }
 
-function publicCatalogSelect(key, label, items, manifest) {
-  const options = manifest && (key === "problem" || key === "family")
-    ? catalogScopeOptions(manifest, key)
-    : publicCatalogOptions(items, key);
+// One filter of the result list as the control that suits it (see renderChoiceFilter).
+function publicCatalogControl(key, label, items, manifest) {
+  if (key === "size") {
+    return renderRangeFilter({ key, label: "Customers", values: publicCatalogEligible(items, key).map((item) => item.num_customers), selected: state.catalogFilters.size });
+  }
+  const scoped = manifest && (key === "problem" || key === "family");
+  const options = scoped ? catalogScopeOptions(manifest, key) : publicCatalogOptions(items, key);
   if (!options.some((option) => option.value === state.catalogFilters[key])) state.catalogFilters[key] = "";
-  return `<label class="field"><span>${escapeHtml(label)}</span><select data-public-filter="${key}"><option value="">All</option>${options.map(({ value, count }) => `<option value="${escapeHtml(value)}"${state.catalogFilters[key] === value ? " selected" : ""}>${escapeHtml(PUBLIC_CATALOG_OPTION_LABELS[key]?.[value] || value)} (${count})</option>`).join("")}</select></label>`;
+  const optionLabel = (value) => PUBLIC_CATALOG_OPTION_LABELS[key]?.[value] || (key === "city" ? placeLabel(value) : value);
+  return renderChoiceFilter({
+    key,
+    label,
+    options: options.map(({ value, count }) => ({ value, count, label: optionLabel(value) })),
+    selected: state.catalogFilters[key],
+    selectAttribute: "data-public-filter",
+    // Problem and family say what the list is; the others only appear when they can narrow it.
+    keepWhenSingle: key === "problem" || key === "family",
+  });
 }
 
 function catalogScopeOptions(manifest, key) {
@@ -1790,93 +2097,199 @@ function syncPublicCatalogUrl() {
   window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
 }
 
+// 27 November 2026, from the snapshot's ISO timestamp (read as UTC, the zone it is published in).
+function formatSnapshotDate(isoString) {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return String(isoString ?? "");
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+// What the index shows before any instance row is loaded: the problem classes
+// and, per (problem, family), an instance count. The manifest carries both; an
+// older publication has only the full item list, from which they are counted.
+function catalogOverview(items, manifest) {
+  const familyRoute = (problem, family) => `/benchmarks/${problem.toLowerCase()}/${family.toLowerCase()}/`;
+  let pairs;
+  if (Array.isArray(manifest?.shards)) {
+    pairs = manifest.shards.map((shard) => ({ problem: shard.problem, family: shard.family, count: shard.count, routePath: familyRoute(shard.problem, shard.family) }));
+  } else {
+    const counts = new Map();
+    for (const item of items || []) {
+      const key = `${publicCatalogValue(item, "problem")}␟${publicCatalogValue(item, "family")}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    pairs = Array.from(counts, ([key, count]) => {
+      const [problem, family] = key.split("␟");
+      return { problem, family, count, routePath: familyRoute(problem, family) };
+    });
+  }
+  let problems = manifest?.problems;
+  if (!Array.isArray(problems)) {
+    const names = Array.from(new Set(pairs.map((pair) => pair.problem)))
+      .sort((left, right) => PUBLIC_PROBLEM_ORDER.indexOf(left) - PUBLIC_PROBLEM_ORDER.indexOf(right));
+    problems = names.map((problem) => {
+      const own = (items || []).filter((item) => publicCatalogValue(item, "problem") === problem);
+      return {
+        problem_type: problem,
+        route_path: `/benchmarks/${problem.toLowerCase()}/`,
+        family_count: new Set(own.map((item) => publicCatalogValue(item, "family"))).size,
+        instance_count: own.length,
+        bks_count: own.reduce((total, item) => total + (item.bks_count || 0), 0),
+        supported_objective_functions: [],
+      };
+    });
+  }
+  return {
+    problems,
+    pairs,
+    total: pairs.reduce((sum, pair) => sum + pair.count, 0),
+    familyCount: new Set(pairs.map((pair) => pair.family)).size,
+  };
+}
+
+function renderBenchmarksHeader(overview, snapshot) {
+  const totals = overview.total > 0
+    ? countLine([`${overview.total} instances`, `${overview.familyCount} families`, `${overview.problems.length} problem classes`])
+    : "";
+  const published = snapshot?.published_at
+    ? `<p class="meta-line" title="Snapshot ${escapeHtml(snapshot.snapshot_id || "")}">Snapshot of ${escapeHtml(formatSnapshotDate(snapshot.published_at))}${snapshot.source_commit ? ` · commit ${escapeHtml(String(snapshot.source_commit).slice(0, 7))}` : ""}</p>`
+    : "";
+  return `<header class="record-head"><h1 class="record-title">Benchmarks</h1>${totals}${published}</header>`;
+}
+
+// One job, one control: finding an instance by name. Choosing a problem class
+// is the list below it; narrowing a result list is done on the results.
+function renderCatalogSearchForm(total, inResults) {
+  const secondary = inResults
+    ? '<button type="button" class="mini-link" data-catalog-overview>← Back to the overview</button>'
+    : `<button type="button" class="mini-link" data-browse-all>Browse all ${escapeHtml(total)} instances</button>`;
+  return `<form class="catalog-search" role="search" data-public-search-form><input data-public-search type="search" value="${escapeHtml(state.catalogFilters.search)}" placeholder="Find an instance by name, for example C101 or poryos-lyon" aria-label="Find an instance by name" /><button type="submit" class="button-link">Search</button>${secondary}</form>`;
+}
+
+// How many result rows are on the page. A result list is cut to a page so a
+// browse of 5000 instances stays light, and "Show more" lifts the cut; any new
+// search, filter or sort starts again from one page.
+const CATALOG_RESULT_PAGE = 100;
+let catalogResultLimit = CATALOG_RESULT_PAGE;
+let benchmarksSnapshot = null;
+
+// The benchmarks index in its two states. `landing` is the overview: problem
+// classes and the family matrix. Otherwise it is a result list with its
+// filters. `manifest` is the sharded catalog (rows are fetched on demand);
+// without it `items` is the whole catalog of an older publication.
 function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
+  const overview = catalogOverview(items, manifest);
+  const header = renderBenchmarksHeader(overview, manifest?.snapshot || benchmarksSnapshot);
+  const showLanding = () => {
+    ++catalogRequest;
+    renderPublicCatalogExplorer(manifest ? [] : items, manifest, true);
+  };
+  const showResults = () => {
+    catalogResultLimit = CATALOG_RESULT_PAGE;
+    return manifest ? loadCatalogScope(manifest) : renderPublicCatalogExplorer(items, null, false);
+  };
+  const bindSearch = () => {
+    state.stage.querySelector("[data-public-search-form]").addEventListener("submit", (event) => {
+      event.preventDefault();
+      state.catalogFilters.search = state.stage.querySelector("[data-public-search]").value.trim();
+      syncPublicCatalogUrl();
+      const narrowed = state.catalogFilters.search || PUBLIC_CATALOG_FILTER_ORDER.some((key) => state.catalogFilters[key]);
+      if (narrowed) showResults();
+      else showLanding();
+    });
+  };
+
+  if (landing) {
+    state.stage.innerHTML = `${header}${renderCatalogSearchForm(overview.total, false)}<section class="listing-section"><h2 class="visually-hidden">Problem classes</h2>${renderProblemRows(overview.problems)}</section>${renderFamilyMatrix(overview.pairs, overview.problems)}<section class="catalog-results"></section>`;
+    bindSearch();
+    state.stage.querySelector("[data-browse-all]").addEventListener("click", showResults);
+    setStatus(`Loaded ${overview.problems.length} problem classes`);
+    return;
+  }
+
   const search = state.catalogFilters.search.trim().toLowerCase();
   const filtered = items.filter((item) => {
-    if (!PUBLIC_CATALOG_FILTER_ORDER.every((key) => !state.catalogFilters[key] || publicCatalogValue(item, key) === state.catalogFilters[key])) return false;
+    if (!PUBLIC_CATALOG_FILTER_ORDER.every((key) => publicCatalogFilterMatches(item, key))) return false;
     if (search && !`${item.display_name || ""} ${item.base_instance || ""} ${item.instance_id || ""}`.toLowerCase().includes(search)) return false;
     return true;
   });
-  if (!landing && state.catalogFilters.sort === "cost" && !catalogCostSortAvailable(filtered)) {
+  if (state.catalogFilters.sort === "cost" && !catalogCostSortAvailable(filtered)) {
     state.catalogFilters.sort = "catalog";
     syncPublicCatalogUrl();
   }
   filtered.sort((left, right) => compareCatalogItems(left, right, state.catalogFilters.sort, state.catalogFilters.direction));
-  const shown = filtered.slice(0, 100);
+  const shown = filtered.slice(0, catalogResultLimit);
+  const remaining = filtered.length - shown.length;
   const sortOptions = catalogSortOptions(filtered)
     .map((option) => `<option value="${option.value}"${option.value === state.catalogFilters.sort ? " selected" : ""}${option.disabled ? " disabled" : ""}>${escapeHtml(option.label)}</option>`)
     .join("");
   const descending = state.catalogFilters.direction === "desc";
   const directionLabel = descending ? "Descending" : "Ascending";
-  const detailFilters = landing ? "" : [
-    publicCatalogSelect("metric", "Metric", items),
-    publicCatalogSelect("city", "City", items),
-    publicCatalogSelect("size", "Size", items),
-    publicCatalogSelect("method", "Method", items),
-    publicCatalogSelect("scenario", "TW / traffic", items),
-    publicCatalogSelect("geometry", "Geometry", items),
+  const filters = [
+    publicCatalogControl("problem", "Problem", items, manifest),
+    publicCatalogControl("family", "Family", items, manifest),
+    publicCatalogControl("metric", "Metric", items),
+    publicCatalogControl("city", "City", items),
+    publicCatalogControl("size", "Size", items),
+    publicCatalogControl("method", "Method", items),
+    publicCatalogControl("scenario", "TW / traffic", items),
+    publicCatalogControl("geometry", "Geometry", items),
   ].join("");
+  const countText = `${filtered.length} matching instance${filtered.length === 1 ? "" : "s"}${remaining > 0 ? ` · showing the first ${shown.length}` : ""}`;
   const controls = `<section class="card catalog-filter-card">
-    <h2>Filter instances</h2>
-    <div class="catalog-filter-grid">
-      ${publicCatalogSelect("problem", "Problem", items, manifest)}
-      ${publicCatalogSelect("family", "Family", items, manifest)}
-      ${detailFilters}
-      <label class="field"><span>Search</span><input data-public-search type="search" value="${escapeHtml(state.catalogFilters.search)}" placeholder="Instance or base name" /></label>
-    </div>
+    <h2>Narrow the results</h2>
+    <div class="catalog-filter-grid">${filters}</div>
     <div class="catalog-filter-footer">
-      ${landing ? `<button type="button" class="button-link" data-browse-all>${state.catalogFilters.problem || state.catalogFilters.family ? "Browse matching instances" : "Browse all instances"}</button>
-      ${manifest.example
-        ? `<a class="button-link" href="?${escapeHtml(new URLSearchParams(manifest.example).toString())}">Example: ${escapeHtml(manifest.example.problem)} · ${escapeHtml(manifest.example.family)} · ${escapeHtml(manifest.example.size)} customers</a>` : ""}` : `<p class="meta-line">${filtered.length} matching instances${filtered.length > shown.length ? ` · showing the first ${shown.length}` : ""}</p>
+      <p class="meta-line">${escapeHtml(countText)}</p>
       <div class="catalog-sort-controls">
         <label class="field catalog-sort-field"><span>Sort by</span><select data-public-sort>${sortOptions}</select></label>
         <button type="button" class="sort-direction-button" data-public-sort-direction aria-label="Sort direction: ${directionLabel.toLowerCase()}. Activate for ${descending ? "ascending" : "descending"}." title="${directionLabel}"><span aria-hidden="true">${descending ? "↓" : "↑"}</span></button>
-      </div>`}
+      </div>
     </div>
   </section>`;
-  const problemNames = !manifest && items.length
-    ? Array.from(new Set(items.map((item) => publicCatalogValue(item, "problem"))))
-      .sort((left, right) => PUBLIC_PROBLEM_ORDER.indexOf(left) - PUBLIC_PROBLEM_ORDER.indexOf(right))
-    : [];
-  const problemCards = manifest?.problems ?? problemNames.map((problem) => ({ problem_type: problem, route_path: `/benchmarks/${problem.toLowerCase()}/`, family_count: new Set(items.filter((item) => publicCatalogValue(item, "problem") === problem).map((item) => publicCatalogValue(item, "family"))).size, instance_count: items.filter((item) => publicCatalogValue(item, "problem") === problem).length, bks_count: items.filter((item) => publicCatalogValue(item, "problem") === problem).reduce((total, item) => total + item.bks_count, 0), supported_objective_functions: [] }));
-  state.stage.innerHTML = `${renderProblemCards(problemCards)}${controls}<section class="catalog-results">${landing ? "" : renderInstanceRows(shown)}</section>`;
-  state.stage.querySelectorAll("[data-public-filter]").forEach((select) => select.addEventListener("change", () => {
-    const key = select.dataset.publicFilter;
-    state.catalogFilters[key] = select.value;
+  const more = remaining > 0
+    ? `<div class="catalog-more"><button type="button" class="button-link" data-show-more>Show ${Math.min(CATALOG_RESULT_PAGE, remaining)} more</button><span class="meta-line">${remaining} not shown</span></div>`
+    : "";
+  state.stage.innerHTML = `${header}${renderCatalogSearchForm(overview.total, true)}${controls}<section class="catalog-results">${filtered.length === 0 ? '<div class="empty-state">No instance matches this search and these filters.</div>' : `${renderTableCaption(filtered)}${renderInstanceRows(shown, { scope: filtered })}${more}`}</section>`;
+  bindSearch();
+  state.stage.querySelector("[data-catalog-overview]").addEventListener("click", () => {
+    PUBLIC_CATALOG_FILTER_ORDER.forEach((key) => { state.catalogFilters[key] = ""; });
+    state.catalogFilters.search = "";
+    state.catalogFilters.sort = "catalog";
+    state.catalogFilters.direction = "asc";
+    syncPublicCatalogUrl();
+    showLanding();
+  });
+  bindFilterControls(state.stage, "data-public-filter", (key, value, focusSelector) => {
+    state.catalogFilters[key] = value;
     const keyIndex = PUBLIC_CATALOG_FILTER_ORDER.indexOf(key);
     PUBLIC_CATALOG_FILTER_ORDER.slice(keyIndex + 1).forEach((later) => { state.catalogFilters[later] = ""; });
+    catalogResultLimit = CATALOG_RESULT_PAGE;
     syncPublicCatalogUrl();
-    if (manifest && key === "problem" && !state.catalogFilters.search) {
-      ++catalogRequest;
-      renderPublicCatalogExplorer([], manifest, true);
-    } else if (manifest && (key === "problem" || key === "family")) {
+    // Problem and family decide which rows are fetched; the other filters work on rows already here.
+    if (manifest && (key === "problem" || key === "family")) {
       loadCatalogScope(manifest);
-    } else {
-      renderPublicCatalogExplorer(items, manifest);
+      return;
     }
-  }));
-  state.stage.querySelector("[data-public-search]").addEventListener("change", (event) => {
-    state.catalogFilters.search = event.target.value;
-    syncPublicCatalogUrl();
-    if (manifest && !state.catalogFilters.search && !PUBLIC_CATALOG_FILTER_ORDER.some(key => state.catalogFilters[key])) {
-      ++catalogRequest;
-      renderPublicCatalogExplorer([], manifest, true);
-    } else if (manifest) {
-      loadCatalogScope(manifest);
-    } else {
-      renderPublicCatalogExplorer(items);
-    }
+    renderPublicCatalogExplorer(items, manifest);
+    state.stage.querySelector(focusSelector)?.focus({ preventScroll: true });
   });
-  if (landing) {
-    state.stage.querySelector("[data-browse-all]").addEventListener("click", () => loadCatalogScope(manifest));
-    setStatus(`Browse ${manifest.shards.reduce((count, shard) => count + shard.count, 0)} instances`);
-    return;
-  }
-  state.stage.querySelector("[data-public-sort]").addEventListener("change", (event) => { state.catalogFilters.sort = event.target.value; syncPublicCatalogUrl(); renderPublicCatalogExplorer(items, manifest); });
-  state.stage.querySelector("[data-public-sort-direction]").addEventListener("click", () => {
-    state.catalogFilters.direction = state.catalogFilters.direction === "asc" ? "desc" : "asc";
+  const resort = () => {
+    catalogResultLimit = CATALOG_RESULT_PAGE;
     syncPublicCatalogUrl();
     renderPublicCatalogExplorer(items, manifest);
+  };
+  state.stage.querySelector("[data-public-sort]").addEventListener("change", (event) => { state.catalogFilters.sort = event.target.value; resort(); });
+  state.stage.querySelector("[data-public-sort-direction]").addEventListener("click", () => {
+    state.catalogFilters.direction = state.catalogFilters.direction === "asc" ? "desc" : "asc";
+    resort();
+  });
+  state.stage.querySelector("[data-show-more]")?.addEventListener("click", () => {
+    const firstNew = shown.length;
+    catalogResultLimit += CATALOG_RESULT_PAGE;
+    renderPublicCatalogExplorer(items, manifest);
+    // Keyboard and screen-reader users continue from the first added row, not from the top of the page.
+    state.stage.querySelectorAll(".catalog-results tbody tr")[firstNew]?.querySelector("a")?.focus({ preventScroll: true });
   });
   syncPublicCatalogUrl();
   setStatus(`Loaded ${filtered.length} matching instances`);
@@ -1884,43 +2297,29 @@ function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
 
 function renderBenchmarksIndex(payload) {
   const breadcrumbs = payload.breadcrumbs || [{ label: "benchmarks", route_path: "/benchmarks/" }];
-  setPage("Benchmarks", "Choose a problem class first, then narrow to a benchmark family or generated variant.", breadcrumbs, "catalog");
-  state.aside.innerHTML = [
-    renderCard(
-      "Browse Benchmarks",
-      `<p>This static publication separates the problem classes (CVRP, VRPTW, and the time-dependent TDVRPTW/TDVRP) at the top level, then preserves family and variant structure inside each class.</p>${renderStatGrid([
-        ["Snapshot", payload.snapshot.snapshot_id],
-        ["Published", payload.snapshot.published_at],
-        ["Commit", payload.snapshot.source_commit],
-      ])}`,
-    ),
-  ].join("");
+  // One column: the overview and the result table both want the width a sidebar took.
+  setPage("Benchmarks", "Choose a problem class first, then narrow to a benchmark family or generated variant.", breadcrumbs, "listing");
+  state.aside.innerHTML = "";
+  benchmarksSnapshot = payload.snapshot || null;
+  catalogResultLimit = CATALOG_RESULT_PAGE;
+  const narrowed = PUBLIC_CATALOG_FILTER_ORDER.some((key) => state.catalogFilters[key]) || state.catalogFilters.search ||
+    state.catalogFilters.sort !== "catalog" || state.catalogFilters.direction !== "asc";
   if (Array.isArray(payload.shards)) {
     renderPublicCatalogExplorer([], payload, true);
-    if (PUBLIC_CATALOG_FILTER_ORDER.some(key => state.catalogFilters[key]) || state.catalogFilters.search ||
-        state.catalogFilters.sort !== "catalog" || state.catalogFilters.direction !== "asc") {
-      return loadCatalogScope(payload);
-    }
+    if (narrowed) return loadCatalogScope(payload);
   } else if (Array.isArray(payload.items) && payload.items.length > 0) {
-    renderPublicCatalogExplorer(payload.items);
+    renderPublicCatalogExplorer(payload.items, null, !narrowed);
   } else {
-    state.stage.innerHTML = renderProblemCards(payload.problems);
+    state.stage.innerHTML = `${renderBenchmarksHeader({ total: 0, familyCount: 0, problems: payload.problems }, payload.snapshot)}<section class="listing-section"><h2 class="visually-hidden">Problem classes</h2>${renderProblemRows(payload.problems)}</section>`;
     setStatus(`Loaded ${payload.problems.length} problem classes`);
   }
 }
 
 function renderProblemIndex(payload) {
-  setPage(payload.title, `Browse benchmark families available under ${payload.problem_type}.`, payload.breadcrumbs, "catalog");
-  state.aside.innerHTML = renderCard(
-    "Problem Summary",
-    `${renderStatGrid([
-      ["Instances", payload.summary.instance_count],
-      ["BKS", payload.summary.bks_count],
-      ["Size buckets", payload.summary.size_bucket_count],
-      ["Places", payload.summary.place_count],
-    ])}<div class="badge-row">${payload.summary.supported_objective_functions.map((objective) => badge(objective)).join("")}</div>`,
-  );
-  state.stage.innerHTML = renderFamilyCards(payload.families);
+  // No sidebar here: its four totals fit in the heading, and the list needs the width.
+  setPage(payload.title, `Browse benchmark families available under ${payload.problem_type}.`, payload.breadcrumbs, "listing");
+  state.aside.innerHTML = "";
+  state.stage.innerHTML = `${renderProblemHeader(payload)}${renderFamilyRows(payload.families)}`;
   setStatus(`Loaded ${payload.families.length} families`);
 }
 
@@ -2103,27 +2502,123 @@ function attachInspectorRows(itemsByRoute) {
   });
 }
 
+// The rows of a summary card, kept to what distinguishes the family. A count of
+// zero is left out (a classic benchmark has no places), and "all with a BKS"
+// is said only when it was checked on the instances themselves.
+function catalogSummaryRows(summary, items = []) {
+  const everySolved = items.length > 0 && items.every((item) => item.bks_count > 0);
+  const rows = [["Instances", everySolved ? `${summary.instance_count} · all with a BKS` : summary.instance_count]];
+  if (!everySolved) rows.push(["BKS", summary.bks_count]);
+  const counts = items.map((item) => item.num_customers).filter(Number.isFinite);
+  const sizeGroups = summary.size_bucket_count > 1 ? `${summary.size_bucket_count} size groups` : "";
+  if (counts.length > 0) {
+    const low = minOf(counts);
+    const high = maxOf(counts);
+    rows.push(["Customers", [low === high ? String(low) : `${low} to ${high}`, sizeGroups].filter(Boolean).join(" · ")]);
+  } else if (summary.size_bucket_count > 0) {
+    rows.push(["Size groups", summary.size_bucket_count]);
+  }
+  if (summary.place_count > 0) rows.push(["Places", summary.place_count]);
+  return rows;
+}
+
+// Whether the description is shown whole. It takes the height the column has
+// left, so this changes with the window; the toggle exists only while some of
+// the text is out of sight, or to fold it back.
+function updateDescriptionCut() {
+  const box = state.aside.querySelector("[data-clamp]");
+  const toggle = state.aside.querySelector("[data-clamp-toggle]");
+  if (!box || !toggle) return;
+  const cut = !state.descriptionExpanded && box.scrollHeight > box.clientHeight + 2;
+  box.classList.toggle("cut", cut);
+  toggle.hidden = !(cut || state.descriptionExpanded);
+}
+
+// The left column of a family page stays on screen while the table scrolls, and
+// is given exactly the height the window has for it: from its own top edge
+// (below the header until the page scrolls, then 16px) to 16px above the bottom.
+// The description flexes inside that height; the filters never leave the screen.
+function fitAsideToWindow() {
+  const aside = state.aside;
+  if (!aside || !aside.classList.contains("aside-fit")) return;
+  const top = Math.max(16, aside.getBoundingClientRect().top);
+  // At the end of a short listing the page stops before the window does: the
+  // column then ends with its own grid area, not with the window.
+  const layoutBox = state.layout.getBoundingClientRect();
+  const areaBottom = layoutBox.bottom - (parseFloat(getComputedStyle(state.layout).paddingBottom) || 0);
+  const bottom = Math.min(window.innerHeight - 16, areaBottom);
+  aside.style.setProperty("--aside-max", `${Math.max(280, bottom - top)}px`);
+  updateDescriptionCut();
+}
+
+// On a family page the instance table spans the centre column, names on the
+// left and costs against the right edge. When the columns left of the route
+// count fit in the left half, the table puts that count on its centre line
+// (the grouped table of a metric family always does). When they do not, the
+// columns keep their natural widths: a centred count is not worth wrapping names.
+function centreRoutesColumn() {
+  const table = state.stage?.querySelector(".instance-table.cost-last");
+  const routes = table?.tHead?.rows[0]?.querySelector(".table-cell-routes");
+  if (!table || !routes) return;
+  table.classList.remove("routes-centred");
+  // Natural widths: the columns as wide as their content, measured once.
+  table.style.width = "max-content";
+  const before = routes.getBoundingClientRect().left - table.getBoundingClientRect().left;
+  const own = routes.getBoundingClientRect().width;
+  table.style.width = "";
+  const available = table.parentElement.clientWidth;
+  // .routes-centred gives the route column the middle tenth and the cost the right 45%.
+  table.classList.toggle("routes-centred", before <= available * 0.45 && own <= available * 0.1);
+}
+
+let asideFitQueued = false;
+function queueAsideFit() {
+  if (asideFitQueued) return;
+  asideFitQueued = true;
+  window.requestAnimationFrame(() => {
+    asideFitQueued = false;
+    fitAsideToWindow();
+    centreRoutesColumn();
+  });
+}
+window.addEventListener("scroll", queueAsideFit, { passive: true });
+window.addEventListener("resize", queueAsideFit);
+
+// The filters re-render the whole aside, so whether the description is open is
+// kept in state.
+function setupDescriptionClamp() {
+  const box = state.aside.querySelector("[data-clamp]");
+  const toggle = state.aside.querySelector("[data-clamp-toggle]");
+  if (!box || !toggle) return;
+  toggle.addEventListener("click", () => {
+    state.descriptionExpanded = !state.descriptionExpanded;
+    box.classList.toggle("expanded", state.descriptionExpanded);
+    toggle.textContent = state.descriptionExpanded ? "Show less" : "Show more";
+    toggle.setAttribute("aria-expanded", state.descriptionExpanded ? "true" : "false");
+    updateDescriptionCut();
+  });
+}
+
 function renderCatalogIndex(payload) {
   setPage(payload.title, payload.description || `Static listing for ${payload.benchmark_name}.`, payload.breadcrumbs, "catalog");
+  migrateSizeBucketFilter(payload);
   const filteredItems = filteredCollectionItems(payload);
+  // The description is what tells one family from another, so it sits above
+  // the filters, cut to a few lines until asked for.
+  // It is the one card of the column that gives way: it takes the height the
+  // others leave, and shows whole when the window is tall enough.
   const descriptionCard = payload.context_route_path
-    ? renderCard(
-        "Description",
-        `${renderMarkdownBlocks(payload.context_summary || "")}<div class="inline-actions" style="margin-top:0.8rem"><a class="button-link" href="${routeHref(payload.context_route_path)}">Description</a></div>`,
-      )
+    ? `<section class="card description-card"><h2>Description</h2><div class="clamped-prose${state.descriptionExpanded ? " expanded" : ""}" data-clamp>${renderMarkdownBlocks(payload.context_summary || "")}</div><div class="inline-actions"><button type="button" class="mini-link" data-clamp-toggle aria-expanded="${state.descriptionExpanded ? "true" : "false"}" hidden>${state.descriptionExpanded ? "Show less" : "Show more"}</button><a class="mini-link" href="${routeHref(payload.context_route_path)}">Full description →</a></div></section>`
     : "";
+  const asideScroll = state.aside.scrollTop;
+  state.aside.classList.add("aside-fit");
   state.aside.innerHTML = [
     renderCard(
       "Catalog Summary",
-      `${renderStatGrid([
-        ["Instances", payload.summary.instance_count],
-        ["BKS", payload.summary.bks_count],
-        ["Size buckets", payload.summary.size_bucket_count],
-        ["Places", payload.summary.place_count],
-      ])}<div class="badge-row">${payload.summary.supported_objective_functions.map((objective) => badge(objective)).join("")}</div>`,
+      `<div class="card-title">${escapeHtml(payload.title || payload.benchmark_name || "")}</div>${renderStatGrid(catalogSummaryRows(payload.summary, payload.items))}<div class="badge-row">${payload.summary.supported_objective_functions.map((objective) => badge(objective)).join("")}</div>`,
     ),
-    renderCollectionFilterCard(payload, filteredItems.length),
     descriptionCard,
+    renderCollectionFilterCard(payload, filteredItems.length),
     renderSubrouteList("Variants", payload.variant_routes),
     renderSubrouteList("Subsets", payload.subset_routes),
     renderSubrouteList("Places", payload.place_routes),
@@ -2134,21 +2629,23 @@ function renderCatalogIndex(payload) {
   const tableHtml = groupsByMetricVariant
     ? renderInstanceGroups(filteredItems, true, { inspector: true })
     : renderInstanceRows(filteredItems, { inspector: true });
-  const tableHint = filteredItems.length
-    ? `<div class="meta-line inspector-hint">Click a row to inspect · ⏎ opens the full record</div>`
-    : "";
-  state.stage.innerHTML = `<div class="catalog-with-inspector"><div class="catalog-table-col">${tableHtml}${tableHint}</div><aside class="inspector-pane" data-inspector-pane></aside></div>`;
+  state.stage.innerHTML = `<div class="catalog-with-inspector"><div class="catalog-table-col">${renderTableCaption(filteredItems, { inspector: true })}${tableHtml}</div><aside class="inspector-pane" data-inspector-pane></aside></div>`;
+  setupDescriptionClamp();
+  fitAsideToWindow();
+  centreRoutesColumn();
+  state.aside.scrollTop = asideScroll;
   const itemsByRoute = new Map(filteredItems.map((item) => [item.route_path, item]));
   attachInspectorRows(itemsByRoute);
   const initialRoute = itemsByRoute.has(inspectorRoute) ? inspectorRoute : (filteredItems[0]?.route_path ?? null);
   selectInspectorRow(initialRoute, itemsByRoute);
   const sortSelect = state.aside.querySelector("[data-collection-sort]");
   if (sortSelect) sortSelect.value = state.collectionFilters.sort;
-  state.aside.querySelectorAll("[data-collection-filter]").forEach((select) => select.addEventListener("change", () => {
-    state.collectionFilters[select.dataset.collectionFilter] = select.value;
+  bindFilterControls(state.aside, "data-collection-filter", (key, value, focusSelector) => {
+    state.collectionFilters[key] = value;
     syncCollectionFilterUrl();
     renderCatalogIndex(payload);
-  }));
+    state.aside.querySelector(focusSelector)?.focus({ preventScroll: true });
+  });
   state.aside.querySelector("[data-collection-search]")?.addEventListener("change", (event) => {
     state.collectionFilters.search = event.target.value;
     syncCollectionFilterUrl();
@@ -4735,8 +5232,14 @@ export {
   catalogGeometryValue,
   catalogSortOptions,
   compareCatalogItems,
+  bindFilterControls,
   displayedCost,
   evaluationStatRows,
+  parseSizeRange,
+  placeLabel,
+  renderChoiceFilter,
+  renderRangeFilter,
+  sizeRangeMatches,
   escapeHtml,
   optimalityStatRows,
   fetchJson,

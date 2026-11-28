@@ -309,6 +309,15 @@ code,
   grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
 }
 
+/* A page that is one list: no sidebar column. */
+.layout[data-shell="listing"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.layout[data-shell="listing"] #pageAside {
+  display: none;
+}
+
 .layout[data-shell="home"] {
   display: block;
   padding: 0;
@@ -378,7 +387,6 @@ code,
 /* Explainers and content tiles keep readable titles (not kickers). */
 .explainer-grid .mini-card > h3,
 .family-grid .mini-card > h3,
-.problem-grid .mini-card > h3,
 .project-page .mini-card > h3,
 .project-lead h2 {
   font-size: 17px;
@@ -694,6 +702,110 @@ input[type="file"] {
   gap: 10px;
 }
 
+/* ── Filter controls: choice chips and the two-thumb size slider ──────────── */
+
+/* A row of toggles or a slider needs the full width of the filter grid. */
+.chip-filter,
+.range-filter {
+  grid-column: 1 / -1;
+}
+
+.chip-filter .chip-row {
+  gap: 5px;
+}
+
+.chip-count {
+  font-size: 11px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.range-filter output {
+  margin-left: 4px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two range inputs laid over one track. The inputs themselves let clicks
+   through; only their thumbs take the pointer, so either can be grabbed. */
+.range-slider {
+  position: relative;
+  height: 24px;
+}
+
+.range-slider::before,
+.range-slider-fill {
+  content: "";
+  position: absolute;
+  top: 10px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.range-slider::before {
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.range-slider-fill {
+  background: var(--acc);
+}
+
+.range-slider input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.range-slider input[type="range"]::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.range-slider input[type="range"]::-moz-range-track {
+  background: transparent;
+}
+
+.range-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--acc);
+  background: var(--s);
+  cursor: grab;
+}
+
+.range-slider input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--acc);
+  background: var(--s);
+  cursor: grab;
+}
+
+.range-slider input[type="range"]:focus-visible {
+  outline: none;
+}
+
+.range-slider input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 35%, transparent);
+}
+
+.range-slider input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 35%, transparent);
+}
+
 .catalog-filter-footer {
   display: flex;
   align-items: end;
@@ -735,8 +847,29 @@ input[type="file"] {
   background: var(--acc-t);
 }
 
-.collection-filter-reset {
-  align-self: flex-start;
+/* The count of matches and the reset share the last line of the filter card. */
+.collection-filter-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Sub-listings of a family as a wrap of links; a long one scrolls in place. */
+.subroute-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.subroute-chips.scroll {
+  max-height: 8.4em;
+  overflow-y: auto;
+}
+
+.subroute-chips .selector-chip:hover {
+  color: var(--acc-text);
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 
 .checkbox-field {
@@ -933,6 +1066,17 @@ tbody tr:hover {
   color: var(--mut);
 }
 
+/* A flat table whose left columns fit in its left half (site.js checks): the
+   route count takes the middle tenth and the cost the right 45%, which puts the
+   count on the table's centre line. */
+.instance-table.routes-centred .table-cell-routes {
+  width: 10%;
+}
+
+.instance-table.routes-centred .table-cell-num:last-child {
+  width: 45%;
+}
+
 /* Variants are indented under their base instance. The table spans the column:
    the variant takes the left two fifths, the cost the right two fifths, which
    puts the route count on the centre line. */
@@ -947,6 +1091,80 @@ tbody tr:hover {
 
 .catalog-results {
   margin-top: 14px;
+}
+
+.card-title {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.clamped-prose {
+  font-size: 13px;
+  max-height: 8.6em;
+  overflow: hidden;
+}
+
+/* Faded at the bottom only while some of the text is out of sight. */
+.clamped-prose.cut {
+  mask-image: linear-gradient(to bottom, #000 62%, transparent);
+}
+
+.clamped-prose.expanded {
+  max-height: none;
+}
+
+/* ── Family page: a left column that fits the window ─────────────────────── */
+
+/* The column stays on screen while the table scrolls (the inspector on the right
+   already does), within the height site.js measures for it (--aside-max). Its
+   cards keep their height except the description, which takes what is left: a
+   few lines in a short window, the whole text in a tall one. If the window is
+   too short even for that, the column scrolls on its own. */
+@media (min-width: 1181px) {
+  .panel.aside-fit {
+    position: sticky;
+    top: 16px;
+    max-height: var(--aside-max, calc(100dvh - 32px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .panel.aside-fit > .card {
+    flex: none;
+  }
+
+  /* A flex item does not shrink below its content by default, and the content
+     here is the whole text: the explicit minimum (heading, two lines, the
+     links) is what lets it give way. */
+  .panel.aside-fit > .description-card {
+    flex: 0 1 auto;
+    min-height: 9.4rem;
+    overflow: hidden;
+  }
+
+  .aside-fit .description-card > h2,
+  .aside-fit .description-card > .inline-actions {
+    flex: none;
+  }
+
+  .aside-fit .description-card .clamped-prose {
+    flex: 0 1 auto;
+    min-height: 3.1em;
+    max-height: none;
+  }
+
+  .panel.aside-fit > .description-card:has(.clamped-prose.expanded),
+  .aside-fit .description-card .clamped-prose.expanded {
+    flex: none;
+  }
+}
+
+.clamped-prose > * + * {
+  margin-top: 0.6em;
 }
 
 /* ── Stat grids / lists ──────────────────────────────────────────────────── */
@@ -1323,7 +1541,6 @@ tbody tr:hover {
 
 /* ── Problem / family / explainer grids ─────────────────────────────────── */
 
-.problem-grid,
 .family-grid,
 .summary-grid,
 .detail-grid,
@@ -1334,9 +1551,360 @@ tbody tr:hover {
   gap: 12px;
 }
 
-.family-grid > .mini-card > .inline-actions,
-.problem-grid > .mini-card > .inline-actions {
+.family-grid > .mini-card > .inline-actions {
   margin-top: auto;
+}
+
+.card-subtitle {
+  font-size: 13px;
+  color: var(--mut);
+}
+
+/* ── Row lists: families of a problem page, problem classes of the index ─── */
+
+/* One grid for the whole list, so every row's columns line up (subgrid). */
+.listing-table {
+  display: grid;
+  column-gap: 32px;
+  max-width: 1240px;
+}
+
+.family-listing {
+  grid-template-columns: minmax(0, 1fr) 240px auto auto 16px;
+  margin-top: 20px;
+}
+
+.family-listing.with-metrics {
+  grid-template-columns: minmax(0, 1fr) 240px auto auto auto 16px;
+}
+
+.problem-listing {
+  grid-template-columns: minmax(0, 1fr) auto auto auto 16px;
+}
+
+.problem-listing.with-features {
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto auto 16px;
+}
+
+.listing-row {
+  position: relative;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 14px 12px;
+  border-top: 1px solid var(--div);
+  font-size: 13px;
+}
+
+.listing-row:last-child {
+  border-bottom: 1px solid var(--div);
+}
+
+.listing-row-head {
+  padding-block: 0 8px;
+  border-top: none;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+
+.family-scale-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-row:not(.listing-row-head):hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.listing-row:has(.listing-name:focus-visible) {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.listing-cell-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.listing-name {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.listing-name:focus-visible {
+  outline: none;
+}
+
+/* The name is the row's link: its hit area is the whole row. */
+.listing-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.listing-summary {
+  max-width: 82ch;
+  color: var(--mut);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+/* Links inside the summary stay clickable above the stretched row link. */
+.listing-summary a {
+  position: relative;
+  z-index: 1;
+  color: var(--acc);
+}
+
+.range-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.range-track > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--acc);
+}
+
+.family-range-text {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-cell-num {
+  text-align: right;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-row-head .listing-cell-num {
+  font-size: inherit;
+}
+
+.listing-note {
+  font-size: 12px;
+  color: var(--mut);
+}
+
+/* Units are in the column heads on a wide screen; they are still read aloud. */
+.listing-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.listing-chevron {
+  color: var(--mut);
+}
+
+.listing-row:hover .listing-chevron {
+  color: var(--acc);
+}
+
+/* A yes/no column of the problem list. */
+.listing-cell-mark {
+  text-align: center;
+}
+
+.listing-mark {
+  font-size: 15px;
+  color: var(--acc-text);
+}
+
+/* ── Benchmarks index: search, sections, family matrix ────────────────────── */
+
+.catalog-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1240px;
+  margin-top: 16px;
+}
+
+.catalog-search input[type="search"] {
+  flex: 1;
+  min-width: 200px;
+  min-height: 38px;
+  font-size: 14px;
+}
+
+.catalog-search + .catalog-filter-card {
+  margin-top: 16px;
+}
+
+.listing-section {
+  margin-top: 28px;
+  max-width: 1240px;
+}
+
+.listing-heading {
+  margin: 0 0 10px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mut);
+  font-weight: 500;
+}
+
+.listing-heading + .meta-line {
+  margin: -4px 0 10px;
+}
+
+/* Narrower than the page, so it sits in the middle of it rather than against
+   the left edge with the right half empty. */
+.family-matrix {
+  width: auto;
+  min-width: min(100%, 620px);
+  margin-inline: auto;
+}
+
+.family-matrix th,
+.family-matrix td {
+  padding: 7px 14px;
+}
+
+.family-matrix .matrix-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.family-matrix thead a,
+.family-matrix td a {
+  color: var(--acc);
+}
+
+.family-matrix thead a:hover,
+.family-matrix td a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Family names are row heads, not column kickers. */
+.family-matrix tbody th {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.family-matrix .matrix-empty,
+.family-matrix .matrix-total {
+  color: var(--mut);
+}
+
+.catalog-more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 8px 0;
+}
+
+.record-title-gloss {
+  margin-left: 6px;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--mut);
+}
+
+@media (max-width: 900px) {
+  .listing-table.family-listing,
+  .listing-table.problem-listing {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 16px;
+  }
+
+  .listing-cell-mark {
+    text-align: left;
+  }
+
+  /* A problem row's facts are short phrases of uneven length: they flow and wrap
+     rather than sit in two columns. */
+  .listing-table.problem-listing {
+    display: block;
+  }
+
+  .problem-listing .listing-row:not(.listing-row-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 18px;
+  }
+
+  .problem-listing .listing-cell-main {
+    flex-basis: 100%;
+  }
+
+  .family-matrix th,
+  .family-matrix td {
+    padding: 7px 8px;
+  }
+
+  .catalog-search {
+    flex-wrap: wrap;
+  }
+
+  .listing-row {
+    row-gap: 10px;
+    align-items: start;
+  }
+
+  /* Stacked, a dash for "no metric variants" has no column head to explain it. */
+  .listing-row-head,
+  .listing-chevron,
+  .listing-cell-empty {
+    display: none;
+  }
+
+  .listing-cell-main,
+  .family-cell-range {
+    grid-column: 1 / -1;
+  }
+
+  .listing-cell-num {
+    text-align: left;
+    font-size: 13px;
+  }
+
+  .listing-unit {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
+
+.count-line {
+  font-size: 13px;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.count-line > span {
+  white-space: nowrap;
 }
 
 /* The objective, route count and cost of the displayed BKS: the page's headline figure. */
@@ -1508,6 +2076,29 @@ tbody tr:hover {
   grid-template-columns: minmax(0, 1fr) 372px;
   gap: 24px;
   align-items: start;
+}
+
+/* A family page uses the whole window: the sidebar and the inspector keep their
+   widths and the instance list between them takes the rest. The breadcrumb
+   line above follows, so the three columns stay under its two ends. */
+.layout:has(.catalog-with-inspector),
+body:has(.catalog-with-inspector) .breadcrumbs {
+  max-width: none;
+}
+
+/* On a wide window the two side columns take a share of the surplus: the
+   filters wrap less and the route preview grows, while a row's name and cost
+   stay within reach of each other. They never go below their sizes on a laptop
+   (340px and 372px), where the instance list has no width to spare, and stop
+   at 420px and 500px. The media query keeps the one-column layout below it. */
+@media (min-width: 1181px) {
+  .layout:has(.catalog-with-inspector) {
+    grid-template-columns: clamp(340px, 20vw, 420px) minmax(0, 1fr);
+  }
+
+  .catalog-with-inspector {
+    grid-template-columns: minmax(0, 1fr) clamp(372px, 23vw, 500px);
+  }
 }
 
 .catalog-table-col {

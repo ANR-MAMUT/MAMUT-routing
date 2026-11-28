@@ -547,7 +547,7 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     assert "Promise.allSettled" in workbench_js
     assert "compareCatalogItems" in site_js
     assert "catalogSortOptions" in site_js
-    assert 'publicCatalogSelect("geometry", "Geometry", items)' in site_js
+    assert 'publicCatalogControl("geometry", "Geometry", items)' in site_js
     assert "data-public-sort-direction" in site_js
     assert 'direction: normalizeSortDirection(runtimeParams.get("dir"))' in site_js
     assert "hiddenRoutes: new Set()" in workbench_js
@@ -668,6 +668,11 @@ https://opendatacommons.org/licenses/odbl/1-0/
     assert family_payload["context_summary"] == (
         "SINTEF context first paragraph with `HierarchicalVehicleCost` and a [source](https://example.com/sintef)."
     )
+    # The problem page's family card carries the same summary and the family's customer range.
+    assert sintef_card["context_summary"] == family_payload["context_summary"]
+    assert mamut_vrptw_card["context_summary"] is None
+    sintef_sizes = [item["num_customers"] for item in family_payload["items"]]
+    assert (sintef_card["min_customers"], sintef_card["max_customers"]) == (min(sintef_sizes), max(sintef_sizes))
 
     context_payload = json.loads(
         (payload_root / "benchmarks" / "vrptw" / "sintef2008" / "context" / "index.json").read_text(encoding="utf-8")
