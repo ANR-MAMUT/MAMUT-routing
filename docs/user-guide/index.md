@@ -29,6 +29,11 @@ mamut-tools gui stop
 mamut-tools gui run          # foreground, for development (default port 8788)
 ```
 
+The Visualize tab's **Benchmarks** source lists the static Mamut2026 and Poryos2026 instances of the `benchmarks/`
+folder (found from `--benchmarks-dir`, `MAMUT_ROUTING_BENCHMARKS_ROOT`, or a checkout at or above the current
+directory): select one to draw its published BKS, and import a solution of your own to have the reference checker
+validate it, store it in the workspace and show its gap to the BKS. The benchmarks folder is never written to.
+
 The workspace directory (`--output-dir`, `MAMUT_TOOLS_WORKSPACE`, `<repo>/.cache/mamut-tools` or
 `~/.cache/mamut-tools`, in that order) holds `osmdata/`, `instances/`, `solutions/<instance-id>/` and
 `state/{gui.json,preferences.json,jobs/,logs/}`. Long operations are durable jobs with logs; solver runs are
