@@ -213,8 +213,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   gap: 10px;
 }
 
-.trips-controls button,
-.trips-controls select {
+.trips-controls button {
   font: inherit;
   font-size: 12px;
   color: var(--ink);
@@ -232,18 +231,76 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .trips-speed {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
 }
 
+.trips-speed-value {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The speed slider opens upward from the rate, on hover or keyboard focus. */
+.trips-speed-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 56px;
+  padding: 8px 0;
+  border-radius: 10px;
+  background: var(--s);
+  box-shadow: 0 0 0 1px var(--div), var(--shadow);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
+}
+
+/* Bridges the gap between the rate and the slider, so the pointer can travel up without closing it. */
+.trips-speed-pop::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+}
+
+.trips-speed:hover .trips-speed-pop,
+.trips-speed:focus-within .trips-speed-pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+/* A vertical range: the fastest rate at the top. */
+.trips-speed-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 20px;
+  height: 132px;
+  margin: 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
+
+.trips-speed-end {
+  font-size: 11px;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Only the scrubber stretches; the other controls keep their natural width. */
 .trips-controls > :not(.trips-scrub) {
   flex: none;
-}
-
-.trips-speed select {
-  min-width: 70px;
 }
 
 .trips-caption,
