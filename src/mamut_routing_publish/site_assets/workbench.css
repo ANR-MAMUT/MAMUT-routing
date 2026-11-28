@@ -110,7 +110,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 .maplibregl-ctrl-attrib.maplibregl-compact {
   background: var(--panel);
   color: var(--mut);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .maplibregl-ctrl-attrib a {
@@ -424,14 +424,14 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .wb-kicker {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
 }
 
 .wb-kicker-selected {
-  color: var(--cy);
+  color: var(--cy-text);
 }
 
 .wb-prose {
@@ -535,9 +535,9 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 .wb-stats {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 4px 12px;
+  gap: 5px 12px;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .wb-stats dt {
@@ -574,7 +574,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 .selection-cost-label {
   color: var(--mut);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -592,7 +592,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .route-view-summary {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--mut);
   margin: 0;
 }
@@ -660,7 +660,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 .route-options > summary {
   cursor: pointer;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
