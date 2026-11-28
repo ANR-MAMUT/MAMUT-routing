@@ -14,7 +14,7 @@ The website is a static tree built from the benchmark repository; it has no comp
 | instance page | Instance descriptors, the BKS routes on a map (road-following geometry where cached), artifact downloads (`.vrp.json`, BKS, sidecars, `.vrp ↓`), objective and checker report. |
 | `/objectives/` | The four objective functions and how the checker prices each. |
 | `/history/` | Publication history: every snapshot with families/instances/BKS added, removed, improved or regressed. |
-| `/workbench/` | Upload your own `.vrp.json` + solution and visualise it (straight lines); the generation tabs moved to the local tools. |
+| `/workbench/` | Open a published geographic instance on a map, with its BKS routes and their animation; generation and solving moved to the local tools. |
 | `/project/` | Authors, funding, citing, glossary, FAQ, legal mentions (the same texts as the [About](../about/index.md) pages here). |
 
 ## The local workbench GUI

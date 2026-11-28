@@ -3307,7 +3307,6 @@ function renderWorkbenchModeCard(instanceRoute) {
 function renderWorkbenchVisualizeSourceCard(instanceRoute) {
   const sourceTargets = [
     { label: "benchmark", path: "/workbench/", active: state.workbenchMode !== "upload" },
-    { label: "upload", path: "/workbench/upload/", active: state.workbenchMode === "upload" },
   ];
   return renderCard(
     "Visualize Source",
@@ -4343,179 +4342,6 @@ function enuToGeodetic(east, north, up, refLatDeg, refLonDeg, refAlt) {
   return ecefToGeodetic(ref.x + dx, ref.y + dy, ref.z + dz);
 }
 
-function safeHeader(getter, key, fallback) {
-  try {
-    return getter(key);
-  } catch (_error) {
-    return fallback;
-  }
-}
-
-function parseRefLla(comment) {
-  const match = comment.match(/LLA\(\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\)/i);
-  if (!match) {
-    return null;
-  }
-  return {
-    lat: Number.parseFloat(match[1]),
-    lon: Number.parseFloat(match[2]),
-    alt: Number.parseFloat(match[3]),
-  };
-}
-
-function extractSection(text, sectionName, nextSectionName) {
-  const pattern = new RegExp(`${sectionName}\\s*([\\s\\S]*?)\\n${nextSectionName}\\b`, "i");
-  const match = text.match(pattern);
-  if (!match) {
-    throw new Error(`Could not extract ${sectionName}.`);
-  }
-  return match[1].trim();
-}
-
-function parseNodeCoords(sectionText) {
-  return sectionText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const parts = line.split(/\s+/);
-      if (parts.length < 3) {
-        throw new Error(`Invalid NODE_COORD_SECTION row: '${line}'`);
-      }
-      return {
-        id: Number.parseInt(parts[0], 10),
-        x: Number.parseFloat(parts[1]),
-        y: Number.parseFloat(parts[2]),
-      };
-    });
-}
-
-function parseDemands(sectionText) {
-  const demands = new Map();
-  for (const line of sectionText.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const parts = trimmed.split(/\s+/);
-    if (parts.length < 2) {
-      continue;
-    }
-    demands.set(Number.parseInt(parts[0], 10), Number.parseInt(parts[1], 10));
-  }
-  return demands;
-}
-
-function parseSol(text) {
-  const routes = [];
-  for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*Route\s*#\d+\s*:\s*(.*)$/i);
-    if (!match) {
-      continue;
-    }
-    const stops = match[1]
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((value) => Number.parseInt(value, 10))
-      .filter((value) => Number.isInteger(value));
-    routes.push(stops);
-  }
-  if (routes.length === 0) {
-    throw new Error("No 'Route #k: ...' lines found in solution file.");
-  }
-  return routes;
-}
-
-function normalizeUploadedSolutionRoutes(rawRoutes, dimension) {
-  const allStops = rawRoutes.flat();
-  if (allStops.length === 0) {
-    throw new Error("Solution contains no customer stops.");
-  }
-
-  const customerCount = Math.max(0, dimension - 1);
-  // allStops is every customer in the solution; the spread form would cap this
-  // viewer at whatever argument count the engine allows.
-  const minId = minOf(allStops);
-  const maxId = maxOf(allStops);
-  let mode = "customer-1based";
-  let transform = (value) => value;
-
-  if (minId >= 1 && maxId <= customerCount) {
-    mode = "customer-1based";
-    transform = (value) => value;
-  } else if (minId >= 0 && maxId <= customerCount - 1 && allStops.includes(0)) {
-    mode = "customer-0based";
-    transform = (value) => value + 1;
-  } else if (minId >= 2 && maxId <= dimension) {
-    mode = "instance-node-id";
-    transform = (value) => value - 1;
-  } else {
-    throw new Error("Unable to normalize solution routes against the uploaded instance dimension.");
-  }
-
-  const routes = rawRoutes.map((route) => route.map((value) => transform(Number(value))).filter((value) => value !== 0));
-  const invalidStops = routes.flat().filter((value) => value < 1 || value > customerCount);
-  if (invalidStops.length > 0) {
-    throw new Error(`Route contains invalid customer indices after normalization: ${invalidStops.slice(0, 6).join(", ")}`);
-  }
-
-  const uniqueCustomers = new Set(routes.flat());
-  return {
-    routes,
-    info: {
-      mode,
-      coverage: `${uniqueCustomers.size}/${customerCount}`,
-    },
-  };
-}
-
-function parseVrpText(text, fileName) {
-  const getHeaderValue = (key) => {
-    const pattern = new RegExp(`^\\s*${key}\\s*:\\s*(.+)$`, "im");
-    const match = text.match(pattern);
-    if (!match) {
-      throw new Error(`Missing header: ${key}`);
-    }
-    return match[1].trim();
-  };
-
-  const name = safeHeader(getHeaderValue, "NAME", fileName.replace(/\.vrp$/i, ""));
-  const comment = safeHeader(getHeaderValue, "COMMENT", "");
-  const dimension = Number.parseInt(getHeaderValue("DIMENSION"), 10);
-  const capacity = Number.parseInt(getHeaderValue("CAPACITY"), 10);
-  if (!Number.isFinite(dimension) || dimension < 2) {
-    throw new Error("Invalid DIMENSION value.");
-  }
-
-  const ref = parseRefLla(comment);
-  if (!ref) {
-    throw new Error("COMMENT does not contain reference LLA(lat, lon, alt).");
-  }
-
-  const nodeSection = extractSection(text, "NODE_COORD_SECTION", "DEMAND_SECTION");
-  const demandSection = extractSection(text, "DEMAND_SECTION", "DEPOT_SECTION");
-  const rawNodes = parseNodeCoords(nodeSection);
-  const demands = parseDemands(demandSection);
-  if (rawNodes.length !== dimension) {
-    throw new Error(`NODE_COORD_SECTION has ${rawNodes.length} rows, expected ${dimension}.`);
-  }
-
-  const coordinates = rawNodes.map((node) => {
-    const geo = enuToGeodetic(node.x, node.y, 0.0, ref.lat, ref.lon, ref.alt);
-    return [geo.lon, geo.lat];
-  });
-
-  return {
-    name,
-    dimension,
-    capacity,
-    depot: 0,
-    coordinates,
-    demands: Array.from({ length: dimension }, (_value, index) => demands.get(index + 1) || 0),
-  };
-}
-
 function projectEnuInstanceCoordinates(payload) {
   const refPayload = payload?.reference_lla;
   const refLat = Number(refPayload?.lat);
@@ -4582,64 +4408,6 @@ function withPlanarDisplayFrame(payload) {
     planarCoordinates: payload.coordinates,
     planar: true,
   };
-}
-
-function parseUploadedInstanceJson(payload, fileName) {
-  const projected = withPlanarDisplayFrame(projectEnuInstanceCoordinates(payload));
-  const coordinates = Array.isArray(projected?.coordinates)
-    ? projected.coordinates.map(normalizeGeometryPoint)
-    : [];
-  if (coordinates.length === 0 || coordinates.some((point) => !point)) {
-    throw new Error(`JSON instance '${fileName}' does not expose a usable coordinates array.`);
-  }
-
-  return {
-    name: payload.instance_id || payload.instance_name || payload.name || fileName,
-    dimension: coordinates.length,
-    capacity: Number.isFinite(Number(payload.vehicle_capacity)) ? Number(payload.vehicle_capacity) : Number(payload.capacity) || null,
-    depot: Number.isFinite(Number(payload.depot)) ? Number(payload.depot) : 0,
-    coordinates,
-    ...(projected.planar ? { planar: true, planarCoordinates: projected.planarCoordinates } : {}),
-    demands: Array.isArray(payload.demands) ? payload.demands.map((value) => Number(value) || 0) : Array.from({ length: coordinates.length }, () => 0),
-  };
-}
-
-function parseUploadedInstanceText(text, fileName) {
-  if (/\.json$/i.test(fileName)) {
-    return parseUploadedInstanceJson(JSON.parse(text), fileName);
-  }
-  return parseVrpText(text, fileName);
-}
-
-function parseUploadedSolutionText(text, fileName, dimension) {
-  const rawRoutes = /\.json$/i.test(fileName)
-    ? (() => {
-        const payload = JSON.parse(text);
-        if (Array.isArray(payload)) {
-          return payload;
-        }
-        if (Array.isArray(payload?.routes)) {
-          return payload.routes;
-        }
-        throw new Error(`JSON solution '${fileName}' does not expose a routes array.`);
-      })()
-    : parseSol(text);
-  return normalizeUploadedSolutionRoutes(rawRoutes, dimension);
-}
-
-function parseUploadedMetaText(text, fileName) {
-  const payload = JSON.parse(text);
-  if (!Array.isArray(payload?.nodes)) {
-    throw new Error(`Metadata sidecar '${fileName}' does not expose a nodes array.`);
-  }
-  return payload;
-}
-
-function uploadedRouteLoad(route, instanceData) {
-  return route.reduce((total, stopIndex) => {
-    const demand = Number(instanceData?.demands?.[stopIndex]);
-    return total + (Number.isFinite(demand) ? demand : 0);
-  }, 0);
 }
 
 function renderObjectives(payload) {
@@ -5253,10 +5021,7 @@ export {
   normalizeRoute,
   normalizeCatalogSort,
   normalizeSortDirection,
-  parseUploadedInstanceText,
-  parseUploadedMetaText,
   projectEnuInstanceCoordinates,
-  parseUploadedSolutionText,
   withPlanarDisplayFrame,
   payloadSidecarHref,
   relativeFromCurrent,

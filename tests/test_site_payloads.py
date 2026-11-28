@@ -496,9 +496,8 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     assert 'webapp/site.js' not in workbench_html
     assert 'id="tabVisualize"' in workbench_html
     assert 'id="tabGenerate"' in workbench_html
-    assert 'id="benchmarkCatalogSelect"' in workbench_html
-    assert 'id="benchmarkGeometryFilter"' in workbench_html
-    assert 'id="benchmarkSortDirection"' in workbench_html
+    assert 'id="benchmarkScope"' in workbench_html
+    assert 'id="benchmarkFacets"' in workbench_html
     assert 'id="map"' in workbench_html
     # Nocturne reskin: MapLibre GL and fonts are self-hosted; Leaflet is gone.
     assert "leaflet" not in workbench_html
@@ -518,7 +517,6 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     assert "data-basemap-api-key" not in workbench_html
     assert "unpkg.com" not in workbench_html
     assert "fonts.googleapis.com" not in workbench_html
-    assert 'id="benchmarkInstanceSelect"' in workbench_html
     assert 'id="benchmarkObjectiveSelect"' in workbench_html
     assert 'id="routeSelectorCard" hidden' in workbench_html
     assert 'id="routeSelectorContainer"' in workbench_html
@@ -526,7 +524,30 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     assert 'id="selectionCost"' in workbench_html
     assert 'id="routeLegend"' not in workbench_html
     assert 'id="routeSelectorDetails"' not in workbench_html
-    assert "Historical benchmark families use straight-line rendering" in workbench_html
+    assert "Straight lines for classic families, published road geometry for OSM collections." in workbench_html
+    # Picking an instance reads top to bottom: problem and family, a search, a fold of
+    # filters, the list of cities, then the instances of the chosen city. No dropdown
+    # holds the instances any more, and nothing is uploaded.
+    assert (
+        workbench_html.index('id="benchmarkScope"')
+        < workbench_html.index('id="benchmarkSearchFilter"')
+        < workbench_html.index('<details id="benchmarkFilters"')
+        < workbench_html.index('id="benchmarkFilterReset"')
+        < workbench_html.index("</details>")
+        < workbench_html.index('id="benchmarkCityList" class="wb-city-list" role="listbox"')
+        < workbench_html.index('id="benchmarkInstanceList"')
+        < workbench_html.index('id="benchmarkStatus"')
+    )
+    assert 'id="benchmarkFilterCount" class="wb-filter-count" hidden' in workbench_html
+    for retired in ("benchmarkInstanceSelect", "benchmarkCatalogSelect", "benchmarkSortSelect", "sourceUploadBtn", "vrpInput"):
+        assert retired not in workbench_html
+    # Animate is a control of the map, beside "Clear map", hidden until routes are drawn.
+    assert (
+        workbench_html.index('<div class="map-actions">')
+        < workbench_html.index('id="animateBtn" type="button" class="map-animate-btn" aria-pressed="false" hidden')
+        < workbench_html.index('id="clearBtn"')
+    )
+    assert ">Open instance page</a>" in workbench_html and ">Browse benchmarks</a>" in workbench_html
     assert "Road geometry will be rendered automatically" not in workbench_html
     assert 'id="pageTitle"' not in workbench_html
     assert 'id="pageIntro"' not in workbench_html
@@ -588,9 +609,20 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     # and a key outside the URL-safe alphabet is refused before anything is written.
     keyed_webapp_summary = generate_site_webapp(output_repo_dir, basemap_api_key="cb1_test-KEY_01")
     assert keyed_webapp_summary.html_files_written == webapp_summary.html_files_written
-    for workbench_route in ("workbench", "workbench/catalog", "workbench/upload", "workbench/generate"):
+    for workbench_route in ("workbench", "workbench/catalog", "workbench/generate"):
         keyed_html = (site_output / workbench_route / "index.html").read_text(encoding="utf-8")
         assert 'data-basemap-api-key="cb1_test-KEY_01"' in keyed_html
+    # The upload page is retired: it is not written, and a rebuild removes one an older build left.
+    assert not (site_output / "workbench" / "upload").exists()
+    stale_upload = site_output / "workbench" / "upload" / "index.html"
+    stale_upload.parent.mkdir()
+    stale_upload.write_text("stale", encoding="utf-8")
+    (stale_upload.parent / "index.html.gz").write_bytes(b"stale")
+    assert "workbench/upload/index.html" in generate_site_webapp(
+        output_repo_dir, list_files=True, basemap_api_key="cb1_test-KEY_01"
+    ).removed_paths
+    assert not stale_upload.parent.exists()
+    assert "sourceUploadBtn" not in keyed_html and "uploadVisualPanel" not in keyed_html
     assert "data-basemap-api-key" not in (site_output / "index.html").read_text(encoding="utf-8")
     assert "data-basemap-api-key" not in (site_output / "benchmarks" / "index.html").read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="Basemap API key"):

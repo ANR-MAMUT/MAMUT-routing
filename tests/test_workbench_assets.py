@@ -108,7 +108,8 @@ def test_the_webgl2_notice_does_not_count_as_a_running_animation() -> None:
     source = WORKBENCH_JS.read_text(encoding="utf-8")
     assert "return Boolean(state.animation && !state.animation.unavailable);" in source
     assert "dim: animationPlaying() ? 0.35 : 1," in source
-    assert '${animationPlaying() ? "Stop animation" : "Animate"}' in source
+    assert "const playing = animationPlaying();" in source
+    assert 'animateBtn.textContent = state.animationLoading ? "Loading…" : playing ? "Stop animation" : "Animate routes";' in source
     assert "const reopen = animationPlaying() &&" in source
     for stale in ("dim: state.animation ?", 'state.animation ? "Stop animation"', "reopen = Boolean(state.animation)"):
         assert stale not in source
@@ -120,7 +121,7 @@ def test_catalog_groups_preserve_legacy_counts_and_load_only_requested_families(
     loader = re.search(r"^async function loadWorkbenchCatalogGroup\(.*?^\}", source, re.S | re.M)
     assert loader
     helpers = "\n".join(_extract_function(name) for name in (
-        "benchmarkCatalogLocator", "benchmarkCatalogGroupKey", "buildBenchmarkCatalogGroups",
+        "benchmarkCatalogLocator", "benchmarkCatalogGroupKey", "benchmarkCity", "buildBenchmarkCatalogGroups",
     ))
     script = helpers + "\n" + loader.group(0) + """
 const assert = require("node:assert/strict");
@@ -160,3 +161,70 @@ function syncWorkbenchUrl() {}
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=30)
+
+
+PICKER_STUBS = """
+const benchmarkCatalogLocator = (value) => value?.locator || value?.summary || {};
+const catalogGeometryValue = (item) => (item.viewer_render_mode === "cached_road" ? "road" : "straight");
+const placeLabel = (slug) => String(slug ?? "").split("_").filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+const sizeRangeMatches = (text, count) => {
+  const match = String(text ?? "").match(/^(\\d+)(?:-(\\d+))?$/);
+  return !match || (count >= Number(match[1]) && count <= Number(match[2] ?? match[1]));
+};
+"""
+
+
+def _picker(expression: str):
+    source = WORKBENCH_JS.read_text(encoding="utf-8")
+    facets = re.search(r"^const BENCHMARK_FACETS = \[.*?^\];", source, re.S | re.M)
+    assert facets, "BENCHMARK_FACETS not found in workbench.js"
+    helpers = "\n".join(_extract_function(name) for name in (
+        "benchmarkCatalogCustomerCount", "benchmarkCity", "benchmarkScenarioValue", "benchmarkItemMatches",
+        "benchmarkInstanceGroups", "benchmarkVariantLabel",
+    ))
+    script = f"{PICKER_STUBS}\n{helpers}\n{facets.group(0)}\nconsole.log(JSON.stringify({expression}));"
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _catalog_item(name: str, base: str, city: str, customers: int, metric: str = "fastest", **extra) -> dict:
+    return {"display_name": name, "base_instance": base, "num_customers": customers, "route_path": f"/benchmarks/{name}/{metric}/",
+            "locator": {"place_slug": city, "metric_variant": metric}, **extra}
+
+
+@node
+def test_the_city_is_not_a_filter_but_search_size_and_facets_are() -> None:
+    """The city list shows every city that still has an instance: choosing one must not empty the others."""
+    lyon = _catalog_item("poryos-lyon-n100-poi", "poryos-lyon-n100-poi", "lyon", 100, sampling_method="poi")
+    hong_kong = _catalog_item("poryos-hong_kong-n10-hyb", "poryos-hong_kong-n10-hyb", "hong_kong", 10, sampling_method="hyb")
+    filters = {"size": "", "metric": "", "method": "", "scenario": "", "geometry": "", "search": "", "city": "lyon"}
+    cases = [
+        filters,                                   # a chosen city hides nothing
+        {**filters, "size": "50-200"},             # the range keeps the 100-customer instance
+        {**filters, "method": "hyb"},
+        {**filters, "search": "hong kong"},        # a city is found by its readable name
+        {**filters, "search": "N100"},             # or an instance by its own
+        {**filters, "size": "50-200", "method": "hyb"},
+    ]
+    result = _picker(f"{json.dumps(cases)}.map((filters) => {json.dumps([lyon, hong_kong])}.map((item) => benchmarkItemMatches(item, filters)))")
+    assert result == [[True, True], [True, False], [False, True], [False, True], [True, False], [False, False]]
+    # A facet's own options are counted with that facet set aside.
+    assert _picker(f"benchmarkItemMatches({json.dumps(lyon)}, {json.dumps({**filters, 'method': 'hyb'})}, 'method')") is True
+
+
+@node
+def test_instances_of_a_city_are_base_instances_with_their_variants() -> None:
+    cvrp = [_catalog_item("m-n200", "m-n200", "lyon", 200, metric) for metric in ("shortest", "euclidean", "fastest")]
+    cvrp.append(_catalog_item("m-n50", "m-n50", "lyon", 50, "fastest"))
+    windows = [_catalog_item(f"p-n10{suffix}", "p-n10", "lyon", 10, tw_set=tw) for suffix, tw in (("", "td-shared"), ("-tw-tight", "tight"))]
+    traffic = [_catalog_item(f"p-n10-{model}-{level}", "p-n10", "lyon", 10, traffic_model=model, traffic_intensity=level)
+               for model, level in (("bpr", "heavy"), ("wave", "light"))]
+    labels = "(items) => benchmarkInstanceGroups(items).map((group) => [group.base, group.customers, group.items.map((item) => benchmarkVariantLabel(item, group))])"
+    assert _picker(f"({labels})({json.dumps(cvrp)})") == [
+        ["m-n50", 50, ["fastest"]],                                   # a lone variant still names its metric
+        ["m-n200", 200, ["shortest", "euclidean", "fastest"]],        # smallest base first; variants named by what differs
+    ]
+    # Same metric throughout: the time-window set or the traffic overlay is what tells them apart.
+    assert _picker(f"({labels})({json.dumps(windows)})") == [["p-n10", 10, ["td-shared", "tight"]]]
+    assert _picker(f"({labels})({json.dumps(traffic)})") == [["p-n10", 10, ["bpr · heavy", "wave · light"]]]

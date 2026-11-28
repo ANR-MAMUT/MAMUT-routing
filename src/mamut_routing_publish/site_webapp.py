@@ -357,71 +357,35 @@ def _render_workbench_shell_html(
             </div>
 
             <section id="visualPanel" class="tab-panel tab-panel-active">
-                <div class="source-toggle">
-                    <button id="sourceBenchmarkBtn" class="selector-chip active" type="button">Benchmark</button>
-                    <button id="sourceUploadBtn" class="selector-chip" type="button">Upload</button>
-                </div>
-
                 <section id="benchmarkVisualPanel" class="wb-section">
                     <div class="wb-kicker">Published instances</div>
-                    <div class="benchmark-filter-grid">
-                    <label class="field">
-                        <span>Problem</span>
-                        <select id="benchmarkProblemSelect">
-                            <option value="">Loading published problems...</option>
-                        </select>
-                    </label>
-                    <label class="field">
-                        <span>Family</span>
-                        <select id="benchmarkCatalogSelect">
-                            <option value="">Loading published families...</option>
-                        </select>
-                    </label>
-                    <label class="field"><span>Metric</span><select id="benchmarkMetricFilter"><option value="">All metrics</option></select></label>
-                    <label class="field"><span>City</span><select id="benchmarkCityFilter"><option value="">All cities</option></select></label>
-                    <label class="field"><span>Size</span><select id="benchmarkSizeFilter"><option value="">All sizes</option></select></label>
-                    <label class="field"><span>Method</span><select id="benchmarkMethodFilter"><option value="">All methods</option></select></label>
-                    <label class="field"><span>TW / traffic</span><select id="benchmarkScenarioFilter"><option value="">All scenarios</option></select></label>
-                    <label class="field"><span>Geometry</span><select id="benchmarkGeometryFilter"><option value="">All geometry</option></select></label>
-                    <label class="field"><span>Search</span><input id="benchmarkSearchFilter" type="search" placeholder="Instance or base name" /></label>
-                    </div>
-                    <div class="catalog-sort-controls wb-sort-controls">
-                        <label class="field catalog-sort-field"><span>Sort by</span><select id="benchmarkSortSelect"><option value="catalog">Catalog order</option><option value="name">Instance name</option><option value="size">Customers</option><option value="routes">Routes</option><option value="cost" disabled>BKS cost (filter to one objective)</option></select></label>
-                        <button id="benchmarkSortDirection" class="sort-direction-button" type="button" aria-label="Sort direction: ascending. Activate for descending." title="Ascending"><span aria-hidden="true">↑</span></button>
-                    </div>
-                    <label class="field">
-                        <span>Published variant</span>
-                        <select id="benchmarkInstanceSelect">
-                            <option value="">Select a published family first...</option>
-                        </select>
-                    </label>
-                    <p id="benchmarkStatus" class="meta-line">Select a published variant here, grouped by base instance to match the public benchmark catalog.</p>
+                    <!-- Problem class and family: toggles filled in by workbench.js. -->
+                    <div id="benchmarkScope" class="wb-scope"><p class="meta-line">Loading published families...</p></div>
+                    <label class="field"><span>Search</span><input id="benchmarkSearchFilter" type="search" placeholder="City or instance name" /></label>
+                    <details id="benchmarkFilters" class="wb-filters">
+                        <summary><span>Filters</span><span id="benchmarkFilterCount" class="wb-filter-count" hidden></span></summary>
+                        <div class="wb-filters-body">
+                            <div id="benchmarkFacets" class="benchmark-filter-grid"></div>
+                            <button id="benchmarkFilterReset" class="mini-link wb-filter-reset" type="button">Reset filters</button>
+                        </div>
+                    </details>
+                    <!-- Two lists instead of one long dropdown: the cities of the family, then
+                         the instances of the chosen city with their variants as buttons. -->
+                    <div class="wb-list-head"><span class="wb-kicker">Cities</span><span id="benchmarkCityCount" class="meta-line"></span></div>
+                    <div id="benchmarkCityList" class="wb-city-list" role="listbox" aria-label="Cities"></div>
+                    <div class="wb-list-head"><span id="benchmarkInstanceHead" class="wb-kicker">Instances</span><span id="benchmarkMatchCount" class="meta-line"></span></div>
+                    <div id="benchmarkInstanceList" class="wb-instance-list"></div>
+                    <p id="benchmarkStatus" class="meta-line">                    <p id="benchmarkStatus" class="meta-line">Choose a city, then one of its instances.</p>
                     <label id="objectiveField" class="field" hidden>
                         <span>Objective overlay</span>
                         <select id="benchmarkObjectiveSelect"></select>
                     </label>
                     <div class="inline-actions">
-                        <a id="openBenchmarkBtn" class="button-link primary" href="{benchmarks_href}">Open Public Instance</a>
-                        <a id="browseBenchmarksBtn" class="mini-link" href="{benchmarks_href}">Browse Benchmarks</a>
+                        <a id="openBenchmarkBtn" class="button-link primary" href="{benchmarks_href}">Open instance page</a>
+                        <a id="browseBenchmarksBtn" class="mini-link" href="{benchmarks_href}">Browse benchmarks</a>
                     </div>
                 </section>
 
-                <section id="uploadVisualPanel" class="wb-section" hidden>
-                    <div class="wb-kicker">Local files</div>
-                    <label class="field">
-                        <span>Instance file (.vrp or .json)</span>
-                        <input id="vrpInput" type="file" accept=".vrp,.json,.txt" />
-                    </label>
-                    <label class="field">
-                        <span>Solution file (.sol or .json)</span>
-                        <input id="solInput" type="file" accept=".sol,.json,.txt" />
-                    </label>
-                    <label class="field">
-                        <span>Metadata sidecar (.json)</span>
-                        <input id="metaInput" type="file" accept=".json" />
-                    </label>
-                    <p class="meta-line">Uploaded routes draw as straight lines. Road-following rendering and solving run locally with MAMUT-routing-tools (see the Generate tab).</p>
-                </section>
             </section>
 
             <section id="generationPanel" class="tab-panel">
@@ -469,8 +433,11 @@ def _render_workbench_shell_html(
         </aside>
 
         <div id="tripsBar" class="trips-bar-host" hidden></div>
-        <button id="clearBtn" type="button" class="map-clear-btn">Clear map</button>
-        <div class="wb-footer"><span class="wb-footer-dot" aria-hidden="true"></span><p id="benchmarkRenderStatus">Historical benchmark families use straight-line rendering. Poryos2026 uses published road geometry when available.</p></div>
+        <div class="map-actions">
+            <button id="animateBtn" type="button" class="map-animate-btn" aria-pressed="false" hidden>Animate routes</button>
+            <button id="clearBtn" type="button" class="map-clear-btn">Clear map</button>
+        </div>
+        <div class="wb-footer"><span class="wb-footer-dot" aria-hidden="true"></span><p id="benchmarkRenderStatus">Straight lines for classic families, published road geometry for OSM collections.</p></div>
         <div id="toast" class="toast"></div>
     </main>
 
@@ -587,7 +554,6 @@ def generate_site_webapp(
     for route_path, workbench_mode in [
         ("/workbench/", "catalog"),
         ("/workbench/catalog/", "catalog"),
-        ("/workbench/upload/", "upload"),
         ("/workbench/generate/", "generate"),
     ]:
         html_path = _route_html_path(site_output, route_path)
@@ -605,18 +571,21 @@ def generate_site_webapp(
         html_paths.append(html_path)
         placeholder_pages_written += 1
 
+    # Retired workbench pages: a rebuild over an older output must not leave them behind.
     removed_paths: list[Path] = []
-    derive_html_path = _route_html_path(site_output, "/workbench/derive/")
-    if derive_html_path.exists():
-        derive_html_path.unlink()
-        removed_paths.append(derive_html_path)
-    derive_dir = derive_html_path.parent
-    if derive_dir.exists():
-        try:
-            derive_dir.rmdir()
-            removed_paths.append(derive_dir)
-        except OSError:
-            pass
+    for retired_route in ("/workbench/derive/", "/workbench/upload/"):
+        retired_html_path = _route_html_path(site_output, retired_route)
+        for stale_path in (retired_html_path, *(retired_html_path.with_name(retired_html_path.name + suffix) for suffix in (".gz", ".br"))):
+            if stale_path.exists():
+                stale_path.unlink()
+                removed_paths.append(stale_path)
+        retired_dir = retired_html_path.parent
+        if retired_dir.exists():
+            try:
+                retired_dir.rmdir()
+                removed_paths.append(retired_dir)
+            except OSError:
+                pass
 
     return SiteWebappGenerationSummary(
         html_files_written=len(html_paths),

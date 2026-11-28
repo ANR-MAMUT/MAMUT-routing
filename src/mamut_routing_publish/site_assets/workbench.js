@@ -26,7 +26,6 @@ function themeMarkerColors() {
 const MODE_BY_ROUTE = new Map([
   ["/workbench/", "catalog"],
   ["/workbench/catalog/", "catalog"],
-  ["/workbench/upload/", "upload"],
   ["/workbench/generate/", "generate"],
 ]);
 
@@ -40,7 +39,7 @@ function normalizeWorkbenchRoute(routePath) {
 
 function resolveWorkbenchMode(routePath) {
   const explicitMode = runtimeParams.get("mode");
-  if (explicitMode === "upload" || explicitMode === "generate") {
+  if (explicitMode === "generate") {
     return explicitMode;
   }
   return MODE_BY_ROUTE.get(normalizeWorkbenchRoute(routePath)) || body.dataset.workbenchMode || "catalog";
@@ -104,12 +103,14 @@ delete window.__PAPER7_SITE_NO_BOOTSTRAP__;
 
 const {
   artifactHref,
-  catalogCostSortAvailable,
+  bindFilterControls,
   catalogGeometryValue,
-  catalogSortOptions,
-  compareCatalogItems,
   displayedCost,
   evaluationStatRows,
+  placeLabel,
+  renderChoiceFilter,
+  renderRangeFilter,
+  sizeRangeMatches,
   escapeHtml,
   optimalityStatRows,
   fetchBenchmarkCatalogManifest,
@@ -118,12 +119,7 @@ const {
   fetchJson,
   fetchRouteGeometryMetaMemo,
   fetchWorkbenchPayloadForRoute,
-  normalizeCatalogSort,
   normalizeRoute,
-  normalizeSortDirection,
-  parseUploadedInstanceText,
-  parseUploadedMetaText,
-  parseUploadedSolutionText,
   payloadSidecarHref,
   projectEnuInstanceCoordinates,
   resolvePreviewGeometry,
@@ -136,32 +132,25 @@ const tabVisualize = document.getElementById("tabVisualize");
 const tabGenerate = document.getElementById("tabGenerate");
 const visualPanel = document.getElementById("visualPanel");
 const generationPanel = document.getElementById("generationPanel");
-const sourceBenchmarkBtn = document.getElementById("sourceBenchmarkBtn");
-const sourceUploadBtn = document.getElementById("sourceUploadBtn");
-const benchmarkVisualPanel = document.getElementById("benchmarkVisualPanel");
-const uploadVisualPanel = document.getElementById("uploadVisualPanel");
-const benchmarkProblemSelect = document.getElementById("benchmarkProblemSelect");
-const benchmarkCatalogSelect = document.getElementById("benchmarkCatalogSelect");
-const benchmarkInstanceSelect = document.getElementById("benchmarkInstanceSelect");
-const benchmarkMetricFilter = document.getElementById("benchmarkMetricFilter");
-const benchmarkCityFilter = document.getElementById("benchmarkCityFilter");
-const benchmarkSizeFilter = document.getElementById("benchmarkSizeFilter");
-const benchmarkMethodFilter = document.getElementById("benchmarkMethodFilter");
-const benchmarkScenarioFilter = document.getElementById("benchmarkScenarioFilter");
-const benchmarkGeometryFilter = document.getElementById("benchmarkGeometryFilter");
+const benchmarkScope = document.getElementById("benchmarkScope");
 const benchmarkSearchFilter = document.getElementById("benchmarkSearchFilter");
-const benchmarkSortSelect = document.getElementById("benchmarkSortSelect");
-const benchmarkSortDirection = document.getElementById("benchmarkSortDirection");
+const benchmarkFilters = document.getElementById("benchmarkFilters");
+const benchmarkFacets = document.getElementById("benchmarkFacets");
+const benchmarkFilterCount = document.getElementById("benchmarkFilterCount");
+const benchmarkFilterReset = document.getElementById("benchmarkFilterReset");
+const benchmarkCityList = document.getElementById("benchmarkCityList");
+const benchmarkCityCount = document.getElementById("benchmarkCityCount");
+const benchmarkInstanceHead = document.getElementById("benchmarkInstanceHead");
+const benchmarkInstanceList = document.getElementById("benchmarkInstanceList");
+const benchmarkMatchCount = document.getElementById("benchmarkMatchCount");
 const benchmarkStatus = document.getElementById("benchmarkStatus");
 const benchmarkRenderStatus = document.getElementById("benchmarkRenderStatus");
 const objectiveField = document.getElementById("objectiveField");
 const benchmarkObjectiveSelect = document.getElementById("benchmarkObjectiveSelect");
 const openBenchmarkBtn = document.getElementById("openBenchmarkBtn");
 const browseBenchmarksBtn = document.getElementById("browseBenchmarksBtn");
-const vrpInput = document.getElementById("vrpInput");
-const solInput = document.getElementById("solInput");
-const metaInput = document.getElementById("metaInput");
 const clearBtn = document.getElementById("clearBtn");
+const animateBtn = document.getElementById("animateBtn");
 const selectionHeadline = document.getElementById("selectionHeadline");
 const selectionName = document.getElementById("selectionName");
 const selectionCostBlock = document.getElementById("selectionCostBlock");
@@ -219,7 +208,6 @@ new MutationObserver(() => {
 
 const state = {
   activeTab: initialWorkbenchMode === "generate" ? "generate" : "visualize",
-  sourceKind: initialWorkbenchMode === "upload" ? "upload" : "benchmark",
   instanceRoute: runtimeParams.get("instance"),
   objectiveFunction: runtimeParams.get("objective"),
   hiddenRoutes: new Set(),
@@ -234,7 +222,6 @@ const state = {
     search: "",
     appearanceOpen: false,
   },
-  lastApiError: null,
   benchmark: {
     payload: null,
     instanceData: null,
@@ -261,20 +248,7 @@ const state = {
       scenario: runtimeParams.get("scenario") || "",
       geometry: runtimeParams.get("geometry") || "",
       search: runtimeParams.get("q") || "",
-      sort: normalizeCatalogSort(runtimeParams.get("sort")),
-      direction: normalizeSortDirection(runtimeParams.get("dir")),
     },
-  },
-  upload: {
-    instanceData: null,
-    meta: null,
-    routes: [],
-    solutionInfo: null,
-    roadGeojson: null,
-    renderSummary: null,
-    vrpText: null,
-    vrpJsonPayload: null,
-    vrpFileName: null,
   },
   // Routes, arrows, customers and depot on the map (mamut-map.js). Null without WebGL.
   solutionLayers: map
@@ -307,7 +281,7 @@ function showToast(message) {
 }
 
 function currentVisualState() {
-  return state.sourceKind === "upload" ? state.upload : state.benchmark;
+  return state.benchmark;
 }
 
 function benchmarkCatalogLocator(value) {
@@ -337,51 +311,8 @@ function benchmarkCatalogCustomerCount(item) {
   return sizeMatch ? Number(sizeMatch[0]) : Number.POSITIVE_INFINITY;
 }
 
-function benchmarkCatalogInstanceGroupKey(item) {
-  const locator = benchmarkCatalogLocator(item);
-  return [locator.place_slug ?? "", benchmarkCatalogCustomerCount(item), item?.display_name || locator.instance_identifier || ""]
-    .join("␟");
-}
-
-function benchmarkCatalogInstanceGroupLabel(item) {
-  const locator = benchmarkCatalogLocator(item);
-  const name = item?.display_name || locator.instance_identifier || "Published instance";
-  const context = [];
-  if (locator.place_slug) {
-    context.push(locator.place_slug);
-  }
-  const customerCount = benchmarkCatalogCustomerCount(item);
-  if (Number.isFinite(customerCount)) {
-    context.push(`n=${customerCount}`);
-  } else if (locator.size_bucket) {
-    context.push(locator.size_bucket);
-  }
-  return context.length > 0 ? `${name} · ${context.join(" · ")}` : name;
-}
-
-function benchmarkCatalogOptionLabel(item) {
-  const locator = benchmarkCatalogLocator(item);
-  return locator.metric_variant || item?.metric_variant || item?.display_name || locator.instance_identifier || "Published instance";
-}
-
-function compareBenchmarkCatalogInstances(left, right) {
-  return (
-    benchmarkCatalogCustomerCount(left) - benchmarkCatalogCustomerCount(right)
-    || String(benchmarkCatalogLocator(left).place_slug ?? "").localeCompare(String(benchmarkCatalogLocator(right).place_slug ?? ""))
-    || String(left?.display_name || benchmarkCatalogLocator(left).instance_identifier || "").localeCompare(String(right?.display_name || benchmarkCatalogLocator(right).instance_identifier || ""))
-  );
-}
-
-function buildBenchmarkCatalogInstanceGroups(items) {
-  const groups = new Map();
-  items.forEach((item) => {
-    const key = benchmarkCatalogInstanceGroupKey(item);
-    if (!groups.has(key)) {
-      groups.set(key, { head: item, items: [] });
-    }
-    groups.get(key).items.push(item);
-  });
-  return groups;
+function benchmarkCity(item) {
+  return benchmarkCatalogLocator(item).place_slug || item?.place_slug || "";
 }
 
 function buildBenchmarkCatalogGroups(payload) {
@@ -400,7 +331,7 @@ function buildBenchmarkCatalogGroups(payload) {
   const seen = new Set();
   for (const item of payload.items || []) {
     const locator = benchmarkCatalogLocator(item);
-    if (!(locator.place_slug || item.place_slug) || !item.route_path || seen.has(item.route_path)) continue;
+    if (!benchmarkCity(item) || !item.route_path || seen.has(item.route_path)) continue;
     seen.add(item.route_path);
     const key = benchmarkCatalogGroupKey(item);
     if (!groups.has(key)) {
@@ -418,7 +349,7 @@ async function loadWorkbenchCatalogGroup(group) {
   group.loading = true;
   try {
     const rows = await fetchBenchmarkCatalogShard(group.shard);
-    group.items = rows.filter((item) => benchmarkCatalogLocator(item).place_slug || item.place_slug);
+    group.items = rows.filter((item) => benchmarkCity(item));
     if (state.benchmarkCatalog.groups.get(state.benchmarkCatalog.selectedGroupKey) === group) {
       renderBenchmarkCatalogOptions();
       syncWorkbenchUrl();
@@ -426,7 +357,7 @@ async function loadWorkbenchCatalogGroup(group) {
   } catch (error) {
     console.error(error);
     if (state.benchmarkCatalog.groups.get(state.benchmarkCatalog.selectedGroupKey) === group) {
-      benchmarkInstanceSelect.innerHTML = '<option value="">Unable to load published instances</option>';
+      benchmarkCityList.innerHTML = '<div class="empty-state">Unable to load the published instances.</div>';
     }
   } finally {
     group.loading = false;
@@ -439,28 +370,60 @@ function benchmarkScenarioValue(item) {
   return "";
 }
 
-function populateBenchmarkFilter(select, values, placeholder, currentValue, labels = {}) {
-  select.disabled = false;
-  const counts = new Map();
-  values.filter(Boolean).forEach((value) => counts.set(value, (counts.get(value) || 0) + 1));
-  const options = Array.from(counts.keys()).sort((left, right) => String(left).localeCompare(String(right), undefined, { numeric: true }));
-  select.innerHTML = [`<option value="">${escapeHtml(placeholder)}</option>`, ...options.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(labels[value] || value)} (${counts.get(value)})</option>`)].join("");
-  select.value = options.includes(currentValue) ? currentValue : "";
-  return select.value;
+// The choices folded under "Filters". Each narrows the cities and the instances
+// on its own: its options are counted over what the other filters let through.
+const BENCHMARK_FACETS = [
+  { key: "metric", label: "Metric", read: (item) => benchmarkCatalogLocator(item).metric_variant || "" },
+  { key: "method", label: "Method", read: (item) => item.sampling_method || "" },
+  { key: "scenario", label: "TW / traffic", read: benchmarkScenarioValue },
+  { key: "geometry", label: "Geometry", read: catalogGeometryValue, labels: { road: "Road geometry", straight: "Straight-line" } },
+];
+const BENCHMARK_OPTIONAL_FILTERS = ["size", ...BENCHMARK_FACETS.map((facet) => facet.key)];
+
+// Whether an item passes the search, the size range and the facets: everything
+// but the city, which is the list the user picks from, not a filter on it.
+function benchmarkItemMatches(item, filters, ignoredKey = null) {
+  if (ignoredKey !== "size" && !sizeRangeMatches(filters.size, benchmarkCatalogCustomerCount(item))) return false;
+  for (const facet of BENCHMARK_FACETS) {
+    if (facet.key !== ignoredKey && filters[facet.key] && facet.read(item) !== filters[facet.key]) return false;
+  }
+  const search = String(filters.search || "").trim().toLowerCase();
+  if (search) {
+    const city = benchmarkCity(item);
+    if (!`${item.display_name || ""} ${item.base_instance || ""} ${city} ${placeLabel(city)}`.toLowerCase().includes(search)) return false;
+  }
+  return true;
 }
 
-function compareFilteredBenchmarkItems(left, right) {
-  const filters = state.benchmarkCatalog.filters;
-  return compareCatalogItems(left, right, filters.sort, filters.direction) || compareBenchmarkCatalogInstances(left, right);
+// The instances of one city grouped by base instance, smallest first. A base
+// instance is published several times over (three metrics, three time-window
+// sets, six traffic overlays): those are its variants, not separate entries.
+function benchmarkInstanceGroups(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const base = item.base_instance || item.display_name || benchmarkCatalogLocator(item).instance_identifier || "";
+    if (!groups.has(base)) groups.set(base, { base, customers: benchmarkCatalogCustomerCount(item), items: [] });
+    groups.get(base).items.push(item);
+  }
+  return [...groups.values()].sort((left, right) =>
+    left.customers - right.customers || left.base.localeCompare(right.base, undefined, { numeric: true }));
+}
+
+// What tells the variants of one base instance apart, and nothing else: the
+// metric when the metrics differ, the time-window set, the traffic overlay.
+function benchmarkVariantLabel(item, group) {
+  const metric = (entry) => benchmarkCatalogLocator(entry).metric_variant || "";
+  const windows = (entry) => entry.tw_set || "";
+  const traffic = (entry) => [entry.traffic_model, entry.traffic_intensity].filter(Boolean).join(" · ");
+  const varies = (read) => new Set(group.items.map(read)).size > 1;
+  const label = [metric, windows, traffic].filter(varies).map((read) => read(item)).filter(Boolean).join(" · ");
+  return label || metric(item) || windows(item) || traffic(item) || "open";
 }
 
 function renderBenchmarkCatalogOptions() {
   if (!state.benchmarkCatalog.loaded) {
-    if (!state.benchmarkCatalog.loadingPromise && benchmarkInstanceSelect.options.length === 0) {
-      benchmarkCatalogSelect.innerHTML = '<option value="">Published families unavailable</option>';
-      benchmarkCatalogSelect.disabled = true;
-      benchmarkInstanceSelect.innerHTML = '<option value="">Published instances unavailable</option>';
-      benchmarkInstanceSelect.disabled = true;
+    if (!state.benchmarkCatalog.loadingPromise && !benchmarkScope.dataset.failed) {
+      benchmarkScope.innerHTML = '<p class="meta-line">Loading published families…</p>';
     }
     return;
   }
@@ -477,10 +440,6 @@ function renderBenchmarkCatalogOptions() {
   }
   const problems = [...problemCounts.keys()].sort();
   filters.problem = problems.includes(filters.problem) ? filters.problem : problems[0] || "";
-  benchmarkProblemSelect.innerHTML = ['<option value="">All problems</option>', ...problems.map((problem) =>
-    `<option value="${escapeHtml(problem)}">${escapeHtml(problem)} (${problemCounts.get(problem)})</option>`
-  )].join("");
-  benchmarkProblemSelect.value = filters.problem;
   const sortedGroups = [...groups.entries()]
     .filter(([, group]) => group.problem === filters.problem)
     .sort(([, left], [, right]) => left.family.localeCompare(right.family));
@@ -489,88 +448,101 @@ function renderBenchmarkCatalogOptions() {
   const group = selectedGroup?.[1];
   filters.family = group?.family || "";
 
-  if (sortedGroups.length > 0) {
-    benchmarkCatalogSelect.innerHTML = sortedGroups
-      .map(([key, entry]) => `<option value="${escapeHtml(key)}"${key === state.benchmarkCatalog.selectedGroupKey ? " selected" : ""}>${escapeHtml(entry.family)} (${entry.count})</option>`)
-      .join("");
-    benchmarkCatalogSelect.disabled = false;
-  } else {
-    benchmarkCatalogSelect.innerHTML = '<option value="">Published families unavailable</option>';
-    benchmarkCatalogSelect.disabled = true;
-  }
+  // Problem class and family always have a value, so they are toggles without an "All".
+  benchmarkScope.innerHTML = problems.length === 0
+    ? '<p class="meta-line">No published instance can be shown on a map.</p>'
+    : renderChoiceFilter({
+      key: "problem", label: "Problem", selected: filters.problem, selectAttribute: "data-wb-filter", keepWhenSingle: true, withAll: false,
+      options: problems.map((problem) => ({ value: problem, label: problem, count: problemCounts.get(problem) })),
+    }) + renderChoiceFilter({
+      key: "family", label: "Family", selected: filters.family, selectAttribute: "data-wb-filter", keepWhenSingle: true, withAll: false,
+      options: sortedGroups.map(([, entry]) => ({ value: entry.family, label: entry.family, count: entry.count })),
+    });
+  bindFilterControls(benchmarkScope, "data-wb-filter", onBenchmarkScopeChange);
+  if (document.activeElement !== benchmarkSearchFilter) benchmarkSearchFilter.value = filters.search;
 
-  const fragments = ['<option value="">Select a published variant…</option>'];
   if (group && !group.items) {
-    benchmarkInstanceSelect.disabled = true;
-    benchmarkInstanceSelect.innerHTML = '<option value="">Loading published instances…</option>';
-    for (const select of [benchmarkMetricFilter, benchmarkCityFilter, benchmarkSizeFilter, benchmarkMethodFilter, benchmarkScenarioFilter, benchmarkGeometryFilter]) {
-      select.disabled = true;
-    }
+    benchmarkFilters.hidden = true;
+    benchmarkCityCount.textContent = "";
+    benchmarkMatchCount.textContent = "";
+    benchmarkCityList.innerHTML = '<div class="empty-state">Loading the cities of this family…</div>';
+    benchmarkInstanceList.innerHTML = "";
     void loadWorkbenchCatalogGroup(group);
     return;
   }
-  const rawGroupItems = group?.items || [];
-  filters.metric = populateBenchmarkFilter(benchmarkMetricFilter, rawGroupItems.map((item) => benchmarkCatalogLocator(item).metric_variant), "All metrics", filters.metric);
-  const metricItems = rawGroupItems.filter((item) => !filters.metric || benchmarkCatalogLocator(item).metric_variant === filters.metric);
-  filters.city = populateBenchmarkFilter(benchmarkCityFilter, metricItems.map((item) => benchmarkCatalogLocator(item).place_slug), "All cities", filters.city);
-  const cityItems = metricItems.filter((item) => !filters.city || benchmarkCatalogLocator(item).place_slug === filters.city);
-  filters.size = populateBenchmarkFilter(benchmarkSizeFilter, cityItems.map((item) => String(benchmarkCatalogCustomerCount(item))), "All sizes", filters.size);
-  const sizeItems = cityItems.filter((item) => !filters.size || String(benchmarkCatalogCustomerCount(item)) === filters.size);
-  filters.method = populateBenchmarkFilter(benchmarkMethodFilter, sizeItems.map((item) => item.sampling_method), "All methods", filters.method);
-  const methodItems = sizeItems.filter((item) => !filters.method || item.sampling_method === filters.method);
-  filters.scenario = populateBenchmarkFilter(benchmarkScenarioFilter, methodItems.map(benchmarkScenarioValue), "All scenarios", filters.scenario);
-  const scenarioItems = methodItems.filter((item) => !filters.scenario || benchmarkScenarioValue(item) === filters.scenario);
-  filters.geometry = populateBenchmarkFilter(
-    benchmarkGeometryFilter,
-    scenarioItems.map(catalogGeometryValue),
-    "All geometry",
-    filters.geometry,
-    { road: "Road geometry", straight: "Straight-line" },
-  );
-  benchmarkSearchFilter.value = filters.search;
-  const search = filters.search.trim().toLowerCase();
-  const selectedGroupItems = rawGroupItems.filter((item) => {
-    const locator = benchmarkCatalogLocator(item);
-    if (filters.metric && locator.metric_variant !== filters.metric) return false;
-    if (filters.city && locator.place_slug !== filters.city) return false;
-    if (filters.size && String(benchmarkCatalogCustomerCount(item)) !== filters.size) return false;
-    if (filters.method && item.sampling_method !== filters.method) return false;
-    if (filters.scenario && benchmarkScenarioValue(item) !== filters.scenario) return false;
-    if (filters.geometry && catalogGeometryValue(item) !== filters.geometry) return false;
-    if (search && !`${item.display_name || ""} ${item.base_instance || ""} ${locator.instance_identifier || ""}`.toLowerCase().includes(search)) return false;
-    return true;
-  });
-  if (filters.sort === "cost" && !catalogCostSortAvailable(selectedGroupItems)) filters.sort = "catalog";
-  benchmarkSortSelect.innerHTML = catalogSortOptions(selectedGroupItems)
-    .map((option) => `<option value="${option.value}"${option.value === filters.sort ? " selected" : ""}${option.disabled ? " disabled" : ""}>${escapeHtml(option.label)}</option>`)
-    .join("");
-  const descending = filters.direction === "desc";
-  benchmarkSortDirection.querySelector("span").textContent = descending ? "↓" : "↑";
-  benchmarkSortDirection.title = descending ? "Descending" : "Ascending";
-  benchmarkSortDirection.setAttribute("aria-label", `Sort direction: ${descending ? "descending" : "ascending"}. Activate for ${descending ? "ascending" : "descending"}.`);
-  Array.from(buildBenchmarkCatalogInstanceGroups(selectedGroupItems).values())
-    .sort((left, right) => compareFilteredBenchmarkItems(left.head, right.head))
-    .forEach((group) => {
-      fragments.push(`<optgroup label="${escapeHtml(benchmarkCatalogInstanceGroupLabel(group.head))}">`);
-      group.items
-        .slice()
-        .sort((left, right) => (
-          benchmarkCatalogVariantSortKey(benchmarkCatalogOptionLabel(left)) - benchmarkCatalogVariantSortKey(benchmarkCatalogOptionLabel(right))
-          || benchmarkCatalogOptionLabel(left).localeCompare(benchmarkCatalogOptionLabel(right))
-        ))
-        .forEach((item) => {
-          fragments.push(`<option value="${escapeHtml(item.route_path)}">${escapeHtml(benchmarkCatalogOptionLabel(item))}</option>`);
-        });
-      fragments.push("</optgroup>");
-    });
+  const items = group?.items || [];
 
-  benchmarkInstanceSelect.innerHTML = fragments.join("");
-  benchmarkInstanceSelect.disabled = selectedGroupItems.length === 0;
-  if (state.instanceRoute && selectedGroupItems.some((item) => normalizeRoute(item.route_path) === normalizeRoute(state.instanceRoute))) {
-    benchmarkInstanceSelect.value = state.instanceRoute;
-  } else {
-    benchmarkInstanceSelect.value = "";
+  // Filters: a size slider and one row of toggles per facet that offers a choice.
+  for (const facet of BENCHMARK_FACETS) {
+    if (filters[facet.key] && !items.some((item) => facet.read(item) === filters[facet.key])) filters[facet.key] = "";
   }
+  const facetControls = [
+    renderRangeFilter({
+      key: "size", label: "Customers", selected: filters.size,
+      values: items.filter((item) => benchmarkItemMatches(item, filters, "size")).map(benchmarkCatalogCustomerCount),
+    }),
+    ...BENCHMARK_FACETS.map((facet) => {
+      const counts = new Map();
+      for (const item of items) {
+        const value = facet.read(item);
+        if (value && benchmarkItemMatches(item, filters, facet.key)) counts.set(value, (counts.get(value) || 0) + 1);
+      }
+      if (filters[facet.key] && !counts.has(filters[facet.key])) counts.set(filters[facet.key], 0);
+      const options = [...counts.keys()]
+        .sort((left, right) => String(left).localeCompare(String(right), undefined, { numeric: true }))
+        .map((value) => ({ value, label: facet.labels?.[value] || value, count: counts.get(value) }));
+      return renderChoiceFilter({ key: facet.key, label: facet.label, options, selected: filters[facet.key], selectAttribute: "data-wb-filter" });
+    }),
+  ].join("");
+  benchmarkFacets.innerHTML = facetControls;
+  bindFilterControls(benchmarkFacets, "data-wb-filter", onBenchmarkFacetChange);
+  const activeFilters = BENCHMARK_OPTIONAL_FILTERS.filter((key) => filters[key]).length;
+  benchmarkFilters.hidden = facetControls === "";
+  benchmarkFilterCount.hidden = activeFilters === 0;
+  benchmarkFilterCount.textContent = `${activeFilters} active`;
+  benchmarkFilterReset.hidden = activeFilters === 0;
+  // A link that arrives with a filter opens the fold: an active filter is never out of sight.
+  if (activeFilters > 0) benchmarkFilters.open = true;
+
+  // Cities that still have an instance once the search and the filters are applied.
+  const matching = items.filter((item) => benchmarkItemMatches(item, filters));
+  const cityCounts = new Map();
+  for (const item of matching) cityCounts.set(benchmarkCity(item), (cityCounts.get(benchmarkCity(item)) || 0) + 1);
+  const cities = [...cityCounts.keys()].sort((left, right) => placeLabel(left).localeCompare(placeLabel(right)));
+  const allCityCount = new Set(items.map(benchmarkCity)).size;
+  if (filters.city && !cityCounts.has(filters.city)) filters.city = "";
+  if (!filters.city && cities.length === 1) filters.city = cities[0];
+  benchmarkCityCount.textContent = cities.length === allCityCount ? `${allCityCount}` : `${cities.length} of ${allCityCount}`;
+  const cityScroll = benchmarkCityList.scrollTop;
+  benchmarkCityList.innerHTML = cities.length === 0
+    ? '<div class="empty-state">No city has an instance matching the search and filters.</div>'
+    : cities.map((city) => `<button type="button" class="wb-city${city === filters.city ? " active" : ""}" role="option" aria-selected="${city === filters.city ? "true" : "false"}" data-city="${escapeHtml(city)}"><span>${escapeHtml(placeLabel(city))}</span><span class="chip-count">${cityCounts.get(city)}</span></button>`).join("");
+  benchmarkCityList.scrollTop = cityScroll;
+
+  // The instances of the chosen city, each base instance with its variants as buttons.
+  benchmarkInstanceHead.textContent = filters.city ? `Instances in ${placeLabel(filters.city)}` : "Instances";
+  if (!filters.city) {
+    benchmarkMatchCount.textContent = "";
+    benchmarkInstanceList.innerHTML = cities.length === 0 ? "" : '<div class="empty-state">Choose a city to list its instances.</div>';
+    return;
+  }
+  const cityItems = matching.filter((item) => benchmarkCity(item) === filters.city);
+  benchmarkMatchCount.textContent = `${cityItems.length}`;
+  const activeRoute = state.instanceRoute ? normalizeRoute(state.instanceRoute) : null;
+  benchmarkInstanceList.innerHTML = benchmarkInstanceGroups(cityItems).map((instanceGroup) => {
+    const variants = instanceGroup.items
+      .map((item) => ({ item, label: benchmarkVariantLabel(item, instanceGroup) }))
+      .sort((left, right) =>
+        benchmarkCatalogVariantSortKey(benchmarkCatalogLocator(left.item).metric_variant) - benchmarkCatalogVariantSortKey(benchmarkCatalogLocator(right.item).metric_variant)
+        || left.label.localeCompare(right.label))
+      .map(({ item, label }) => {
+        const active = activeRoute !== null && normalizeRoute(item.route_path) === activeRoute;
+        return `<button type="button" class="selector-chip${active ? " active" : ""}" data-instance-route="${escapeHtml(item.route_path)}" aria-pressed="${active ? "true" : "false"}" title="Show ${escapeHtml(item.display_name || instanceGroup.base)} on the map">${escapeHtml(label)}</button>`;
+      })
+      .join("");
+    const customers = Number.isFinite(instanceGroup.customers) ? `${instanceGroup.customers} customers` : "";
+    return `<div class="wb-instance"><div class="wb-instance-head"><span class="wb-instance-name">${escapeHtml(instanceGroup.base)}</span><span class="meta-line">${escapeHtml(customers)}</span></div><div class="chip-row">${variants}</div></div>`;
+  }).join("");
 }
 
 async function loadBenchmarkCatalogOptions() {
@@ -582,11 +554,7 @@ async function loadBenchmarkCatalogOptions() {
     return state.benchmarkCatalog.loadingPromise;
   }
 
-  benchmarkCatalogSelect.disabled = true;
-  benchmarkCatalogSelect.innerHTML = '<option value="">Loading published families…</option>';
-  benchmarkInstanceSelect.disabled = true;
-  benchmarkInstanceSelect.innerHTML = '<option value="">Loading published instances…</option>';
-
+  delete benchmarkScope.dataset.failed;
   state.benchmarkCatalog.loadingPromise = (async () => {
     const payload = await fetchBenchmarkCatalogManifest();
     state.benchmarkCatalog.groups = buildBenchmarkCatalogGroups(payload);
@@ -594,15 +562,14 @@ async function loadBenchmarkCatalogOptions() {
     renderBenchmarkCatalogOptions();
     return state.benchmarkCatalog.groups;
   })();
+  renderBenchmarkCatalogOptions();
 
   try {
     return await state.benchmarkCatalog.loadingPromise;
   } catch (error) {
     console.error(error);
-    benchmarkCatalogSelect.innerHTML = '<option value="">Unable to load published families</option>';
-    benchmarkCatalogSelect.disabled = true;
-    benchmarkInstanceSelect.innerHTML = '<option value="">Unable to load published instances</option>';
-    benchmarkInstanceSelect.disabled = true;
+    benchmarkScope.dataset.failed = "true";
+    benchmarkScope.innerHTML = '<p class="meta-line">Unable to load the published families.</p>';
   } finally {
     state.benchmarkCatalog.loadingPromise = null;
   }
@@ -670,12 +637,6 @@ function consumeVisualFit(requestedFit) {
   return shouldFit;
 }
 
-function updateVisualModePanels() {
-  const benchmarkActive = state.sourceKind === "benchmark";
-  benchmarkVisualPanel.hidden = !benchmarkActive;
-  uploadVisualPanel.hidden = benchmarkActive;
-}
-
 let routeFilterRenderTimer = null;
 
 function scheduleRouteViewRender(focusSelector) {
@@ -736,7 +697,6 @@ function buildRouteSelector(routes, instanceData) {
         <button type="button" data-route-action="show">Show all</button>
         <button type="button" data-route-action="hide">Hide all</button>
         <button type="button" data-route-action="reset">Reset routes</button>
-        <button type="button" data-route-action="animate"${map ? "" : " disabled"} aria-pressed="${animationPlaying() ? "true" : "false"}">${animationPlaying() ? "Stop animation" : "Animate"}</button>
       </div>
     </div>
     <label class="field route-search-field"><span>Find route</span><input class="route-view-search" type="search" value="${escapeHtml(state.routeView.search)}" placeholder="Route number" /></label>
@@ -765,10 +725,6 @@ function buildRouteSelector(routes, instanceData) {
   });
   routeSelectorContainer.querySelectorAll("[data-route-action]").forEach((button) => {
     button.addEventListener("click", () => {
-      if (button.dataset.routeAction === "animate") {
-        void toggleRouteAnimation();
-        return;
-      }
       if (button.dataset.routeAction === "show") filtered.forEach((index) => state.hiddenRoutes.delete(index));
       if (button.dataset.routeAction === "hide") filtered.forEach((index) => state.hiddenRoutes.add(index));
       if (button.dataset.routeAction === "reset") {
@@ -825,7 +781,7 @@ function buildRouteSelector(routes, instanceData) {
   });
 }
 
-function uploadedNodeCoordinatesFromMeta(instanceData, meta) {
+function nodeCoordinatesFromMeta(instanceData, meta) {
   const fallbackCoordinates = Array.isArray(instanceData?.coordinates) ? instanceData.coordinates : [];
   const metaNodes = Array.isArray(meta?.nodes) ? meta.nodes : [];
   if (metaNodes.length === 0 || fallbackCoordinates.length === 0) {
@@ -891,7 +847,7 @@ function buildVisualGeometry() {
     return null;
   }
   const wantsCachedRoad = state.routeView.renderMode === "cached_road" && cachedRoadRenderingAvailable(visual);
-  if (state.sourceKind === "benchmark" && visual.bksData) {
+  if (visual.bksData) {
     const previewGeometry = resolvePreviewGeometry(
       visual.instanceData,
       visual.bksData,
@@ -927,7 +883,7 @@ function buildVisualGeometry() {
     };
   }
 
-  const nodeCoordinates = uploadedNodeCoordinatesFromMeta(visual.instanceData, visual.meta);
+  const nodeCoordinates = nodeCoordinatesFromMeta(visual.instanceData, visual.meta);
   if (wantsCachedRoad && visual.roadGeojson && Array.isArray(visual.roadGeojson.features)) {
     const roadRouteLines = visual.roadGeojson.features.map((feature, routeIndex) => ({
       routeIndex,
@@ -980,7 +936,6 @@ const MAP_ROUTE_POINT_BUDGET = 1000000;
 
 function mapGeometryKey(visual) {
   return [
-    state.sourceKind,
     visual.instanceData,
     visual.meta,
     visual.bksData,
@@ -1101,10 +1056,9 @@ function closeRouteAnimation() {
 }
 
 // Benchmarks publish a per-stop timeline (timeline.<Objective>.json) or, for TD
-// instances, td_schedules on the page; uploads have neither and animate at a
+// instances, td_schedules on the page; an instance with neither animates at a
 // constant speed.
 async function routeTimelineForCurrentView() {
-  if (state.sourceKind !== "benchmark") return null;
   const entry = state.benchmark.objectiveEntry;
   if (entry?.timeline_path) {
     try {
@@ -1119,7 +1073,6 @@ async function routeTimelineForCurrentView() {
 
 // What the animation's note says when this page knows more than the clock name.
 function routeClockLabelsForCurrentView() {
-  if (state.sourceKind !== "benchmark") return {};
   const summary = state.benchmark.payload?.summary || {};
   const labels = {};
   if (["TDVRP", "TDVRPTW"].includes(summary.problem_type) && !state.benchmark.objectiveEntry?.td_schedules?.length) {
@@ -1141,6 +1094,7 @@ async function toggleRouteAnimation() {
   const geometry = state.mapData.geometry;
   if (!map || !geometry || state.animationLoading) return;
   state.animationLoading = true;
+  syncAnimateButton();
   const key = state.mapData.key;
   try {
     const timeline = await routeTimelineForCurrentView();
@@ -1221,8 +1175,9 @@ function updateStats(routeMode) {
   }
   const instanceData = visual.instanceData;
   const instanceName = instanceData.name || visual.payload?.title || "Unnamed instance";
-  const published = state.sourceKind === "benchmark" ? visual.objectiveEntry : null;
-  const cost = published ? displayedCost(published) : visual.solutionInfo?.cost;
+  const published = visual.objectiveEntry;
+  // The headline is the 2-decimal cost; the binary64 display joins the certificate rows below when it differs.
+  const cost = published ? displayedCost(published, { compactCost: true }) : null;
   selectionHeadline.hidden = false;
   selectionName.textContent = instanceName;
   selectionCostBlock.hidden = cost === null || cost === undefined || cost === "";
@@ -1238,23 +1193,31 @@ function updateStats(routeMode) {
     ["Capacity", String(instanceData.capacity ?? visual.payload?.summary?.vehicle_capacity ?? "n/a")],
     ["Total Demand", String(totalDemand)],
     ["Routes", String(visual.routes.length)],
-    ["Source", state.sourceKind],
     ["Render", routeMode],
   ];
   if (instanceData.planar) rows.push(["Coordinates", "planar x, y: drawn to scale, not at a place on the map"]);
-  if (state.sourceKind === "benchmark") {
-    rows.push(["Objective", visual.objectiveEntry?.objective_function || "n/a"]);
-    rows.push(["Benchmark", visual.payload?.summary?.benchmark_name || "n/a"]);
-    if (published) rows.push(...evaluationStatRows(published), ...optimalityStatRows(published));
-  } else {
-    rows.push(["Solution", visual.solutionInfo?.mode || "n/a"]);
-    rows.push(["Coverage", visual.solutionInfo?.coverage || "n/a"]);
-    rows.push(["Road API", state.lastApiError ? `error: ${state.lastApiError}` : "ok"]);
+  rows.push(["Objective", visual.objectiveEntry?.objective_function || "n/a"]);
+  rows.push(["Benchmark", visual.payload?.summary?.benchmark_name || "n/a"]);
+  if (published) {
+    const binary64Cost = displayedCost(published);
+    if (binary64Cost !== cost) rows.push(["Cost (binary64)", binary64Cost]);
+    rows.push(...evaluationStatRows(published), ...optimalityStatRows(published));
   }
   statsEl.innerHTML = rows.map(([label, value]) => {
     const details = typeof value === "object" ? value.html : escapeHtml(value);
     return `<dt>${escapeHtml(label)}</dt><dd>${details}</dd>`;
   }).join("");
+}
+
+// The Animate control sits on the map beside "Clear map": it is offered whenever
+// the map shows routes, and turns into the stop control while they play.
+function syncAnimateButton() {
+  const visual = currentVisualState();
+  const playing = animationPlaying();
+  animateBtn.hidden = !(map && visual.instanceData && visual.routes.length > 0);
+  animateBtn.disabled = state.animationLoading;
+  animateBtn.textContent = state.animationLoading ? "Loading…" : playing ? "Stop animation" : "Animate routes";
+  animateBtn.setAttribute("aria-pressed", playing ? "true" : "false");
 }
 
 function renderVisualState(options = {}) {
@@ -1265,10 +1228,12 @@ function renderVisualState(options = {}) {
     statsEl.innerHTML = "";
     routeSelectorContainer.innerHTML = "";
     routeSelectorCard.hidden = true;
+    syncAnimateButton();
     return;
   }
   const geometry = currentMapGeometry();
   if (!geometry) {
+    syncAnimateButton();
     return;
   }
   const fitBounds = consumeVisualFit(options.fitMap);
@@ -1279,11 +1244,12 @@ function renderVisualState(options = {}) {
     fitMapToSolution();
   }
   updateStats(geometry.routeMode);
+  syncAnimateButton();
 }
 
 function syncWorkbenchUrl() {
   const nextParams = new URLSearchParams(window.location.search);
-  const mode = state.activeTab === "generate" ? "generate" : state.sourceKind === "upload" ? "upload" : null;
+  const mode = state.activeTab === "generate" ? "generate" : null;
   if (mode) {
     nextParams.set("mode", mode);
   } else {
@@ -1309,15 +1275,15 @@ function syncWorkbenchUrl() {
     scenario: "scenario",
     geometry: "geometry",
     search: "q",
-    sort: "sort",
-    direction: "dir",
   };
   Object.entries(catalogQueryKeys).forEach(([stateKey, queryKey]) => {
     const value = state.benchmarkCatalog.filters[stateKey];
-    const isDefault = (stateKey === "sort" && value === "catalog") || (stateKey === "direction" && value === "asc");
-    if (value && !isDefault) nextParams.set(queryKey, value);
+    if (value) nextParams.set(queryKey, value);
     else nextParams.delete(queryKey);
   });
+  // The instance list has one order (size, then name): links from before carry no sort.
+  nextParams.delete("sort");
+  nextParams.delete("dir");
   nextParams.delete("deriveTarget");
   const nextQuery = nextParams.toString();
   const nextUrl = `${CANONICAL_WORKBENCH_ROUTE}${nextQuery ? `?${nextQuery}` : ""}`;
@@ -1338,28 +1304,10 @@ function setActiveTab(tab, options = {}) {
     syncWorkbenchUrl();
   }
   if (visualize) {
-    if (state.sourceKind === "benchmark") void loadBenchmarkCatalogOptions();
+    void loadBenchmarkCatalogOptions();
     renderVisualState();
   }
   refreshMapSize();
-}
-
-async function setSourceKind(sourceKind, options = {}) {
-  state.sourceKind = sourceKind;
-  sourceBenchmarkBtn.classList.toggle("active", sourceKind === "benchmark");
-  sourceUploadBtn.classList.toggle("active", sourceKind === "upload");
-  updateVisualModePanels();
-  if (options.sync !== false) {
-    syncWorkbenchUrl();
-  }
-  if (sourceKind === "benchmark" && state.instanceRoute) {
-    await loadBenchmarkInstance(state.instanceRoute, state.objectiveFunction, {
-      quiet: true,
-      fitMap: options.fitMap,
-    });
-    return;
-  }
-  renderVisualState({ fitMap: options.fitMap });
 }
 
 function updateBenchmarkContextUi() {
@@ -1368,8 +1316,8 @@ function updateBenchmarkContextUi() {
     objectiveField.hidden = true;
     benchmarkStatus.textContent = state.instanceRoute
       ? "Benchmark preload is unavailable for the requested route. Browse the catalog and open another instance."
-      : "Select a published family, then choose an instance here or open one from the public catalog.";
-    benchmarkRenderStatus.textContent = "Historical benchmark families use straight-line rendering. Generated OSM collections use published road geometry when available.";
+      : "Choose a city, then one of its instances.";
+    benchmarkRenderStatus.textContent = "Straight lines for classic families, published road geometry for OSM collections.";
     openBenchmarkBtn.href = browseBenchmarksBtn.href;
     return;
   }
@@ -1454,7 +1402,7 @@ async function autoRenderBenchmarkRoadGeometry(options = {}) {
   }
   state.routeView.renderMode = cachedRoadRenderingAvailable(benchmark) ? "cached_road" : "straight_line";
   updateBenchmarkContextUi();
-  if (options.render !== false && state.sourceKind === "benchmark") {
+  if (options.render !== false) {
     renderVisualState({ fitMap: options.fitMap });
   }
 }
@@ -1475,9 +1423,7 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
       routeGeometryLoadFailed: false,
     };
     updateBenchmarkContextUi();
-    if (state.sourceKind === "benchmark") {
-      renderVisualState({ fitMap: options.fitMap });
-    }
+    renderVisualState({ fitMap: options.fitMap });
     return;
   }
 
@@ -1522,6 +1468,8 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
     state.instanceRoute = payload.route_path;
     state.objectiveFunction = objectiveEntry?.objective_function || null;
     state.benchmarkCatalog.selectedGroupKey = benchmarkCatalogGroupKey(payload);
+    // The lists follow the instance on the map: its city is the open one.
+    state.benchmarkCatalog.filters.city = payload.summary?.place_slug || benchmarkCity(payload) || state.benchmarkCatalog.filters.city;
     state.benchmark = {
       payload,
       instanceData,
@@ -1543,9 +1491,7 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
     updateBenchmarkContextUi();
     syncWorkbenchUrl();
     await autoRenderBenchmarkRoadGeometry({ render: false });
-    if (state.sourceKind === "benchmark") {
-      renderVisualState({ fitMap });
-    }
+    renderVisualState({ fitMap });
     if (!options.quiet) {
       showToast(`Loaded benchmark ${payload.title}`);
     }
@@ -1556,30 +1502,8 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
   }
 }
 
-function resetUploadState() {
-  state.upload = {
-    instanceData: null,
-    meta: null,
-    routes: [],
-    solutionInfo: null,
-    roadGeojson: null,
-    renderSummary: null,
-    vrpText: null,
-    vrpJsonPayload: null,
-    vrpFileName: null,
-  };
-}
-
 tabVisualize.addEventListener("click", () => setActiveTab("visualize"));
 tabGenerate.addEventListener("click", () => setActiveTab("generate"));
-sourceBenchmarkBtn.addEventListener("click", async () => {
-  await setSourceKind("benchmark", { fitMap: true });
-  setActiveTab("visualize");
-});
-sourceUploadBtn.addEventListener("click", async () => {
-  await setSourceKind("upload", { fitMap: false });
-  setActiveTab("visualize");
-});
 window.addEventListener("resize", refreshMapSize);
 
 /* ── Resizable layout (shared with the local tools GUI via layout.js) ── */
@@ -1614,145 +1538,59 @@ benchmarkObjectiveSelect.addEventListener("change", async (event) => {
   await loadBenchmarkInstance(state.instanceRoute, state.objectiveFunction, { quiet: true, fitMap: false });
 });
 
-benchmarkProblemSelect.addEventListener("change", async (event) => {
-  state.benchmarkCatalog.filters.problem = event.target.value || "";
-  state.benchmarkCatalog.filters.family = "";
-  ["metric", "city", "size", "method", "scenario", "geometry"].forEach((key) => { state.benchmarkCatalog.filters[key] = ""; });
+// Problem class or family changed: a new set of cities, so the filters and the
+// city no longer apply, and the instance on the map belongs to the former scope.
+async function onBenchmarkScopeChange(key, value) {
+  const filters = state.benchmarkCatalog.filters;
+  if (!value || value === filters[key]) return;
+  filters[key] = value;
+  if (key === "problem") filters.family = "";
+  [...BENCHMARK_OPTIONAL_FILTERS, "city"].forEach((filterKey) => { filters[filterKey] = ""; });
   state.benchmarkCatalog.selectedGroupKey = null;
   await loadBenchmarkInstance(null, null, { quiet: true, fitMap: false });
   renderBenchmarkCatalogOptions();
   syncWorkbenchUrl();
-});
+  benchmarkScope.querySelector(`[data-filter-chip="${key}"].active, [data-wb-filter="${key}"]`)?.focus({ preventScroll: true });
+}
 
-const benchmarkCascadeControls = [
-  [benchmarkMetricFilter, "metric"],
-  [benchmarkCityFilter, "city"],
-  [benchmarkSizeFilter, "size"],
-  [benchmarkMethodFilter, "method"],
-  [benchmarkScenarioFilter, "scenario"],
-  [benchmarkGeometryFilter, "geometry"],
-];
-benchmarkCascadeControls.forEach(([control, key], controlIndex) => {
-  control.addEventListener("change", (event) => {
-    state.benchmarkCatalog.filters[key] = event.target.value || "";
-    benchmarkCascadeControls.slice(controlIndex + 1).forEach(([, laterKey]) => { state.benchmarkCatalog.filters[laterKey] = ""; });
-    renderBenchmarkCatalogOptions();
-    syncWorkbenchUrl();
-  });
-});
-benchmarkSortSelect.addEventListener("change", (event) => {
-  state.benchmarkCatalog.filters.sort = normalizeCatalogSort(event.target.value);
+function onBenchmarkFacetChange(key, value, focusSelector) {
+  state.benchmarkCatalog.filters[key] = value;
+  renderBenchmarkCatalogOptions();
+  syncWorkbenchUrl();
+  benchmarkFacets.querySelector(focusSelector)?.focus({ preventScroll: true });
+}
+
+benchmarkFilterReset.addEventListener("click", () => {
+  BENCHMARK_OPTIONAL_FILTERS.forEach((key) => { state.benchmarkCatalog.filters[key] = ""; });
   renderBenchmarkCatalogOptions();
   syncWorkbenchUrl();
 });
 
-benchmarkSortDirection.addEventListener("click", () => {
-  state.benchmarkCatalog.filters.direction = state.benchmarkCatalog.filters.direction === "asc" ? "desc" : "asc";
-  renderBenchmarkCatalogOptions();
-  syncWorkbenchUrl();
-});
-
-benchmarkSearchFilter.addEventListener("change", (event) => {
+benchmarkSearchFilter.addEventListener("input", (event) => {
   state.benchmarkCatalog.filters.search = event.target.value;
   renderBenchmarkCatalogOptions();
   syncWorkbenchUrl();
 });
 
-benchmarkCatalogSelect.addEventListener("change", async (event) => {
-  state.benchmarkCatalog.selectedGroupKey = event.target.value || null;
-  const group = state.benchmarkCatalog.groups.get(state.benchmarkCatalog.selectedGroupKey);
-  state.benchmarkCatalog.filters.family = group?.family || "";
-  ["metric", "city", "size", "method", "scenario", "geometry"].forEach((key) => { state.benchmarkCatalog.filters[key] = ""; });
-  if (!state.instanceRoute || benchmarkCatalogGroupKey(state.benchmark.payload) !== state.benchmarkCatalog.selectedGroupKey) {
-    await loadBenchmarkInstance(null, null, { quiet: true, fitMap: false });
-  } else {
-    renderBenchmarkCatalogOptions();
-  }
-  setActiveTab("visualize");
+benchmarkCityList.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-city]");
+  if (!button) return;
+  state.benchmarkCatalog.filters.city = button.dataset.city;
+  renderBenchmarkCatalogOptions();
   syncWorkbenchUrl();
+  [...benchmarkCityList.querySelectorAll("[data-city]")].find((entry) => entry.dataset.city === button.dataset.city)?.focus({ preventScroll: true });
 });
 
-benchmarkInstanceSelect.addEventListener("change", async (event) => {
-  const nextRoute = event.target.value || null;
-  if (!nextRoute) {
-    return;
-  }
+benchmarkInstanceList.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-instance-route]");
+  if (!button) return;
   state.objectiveFunction = null;
-  await loadBenchmarkInstance(nextRoute, null, { fitMap: true });
+  await loadBenchmarkInstance(button.dataset.instanceRoute, null, { fitMap: true });
   setActiveTab("visualize");
 });
 
-vrpInput.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  if (!file) {
-    return;
-  }
-  try {
-    const text = await file.text();
-    const isJsonInstance = /\.json$/i.test(file.name);
-    state.upload.instanceData = parseUploadedInstanceText(text, file.name);
-    state.upload.vrpText = isJsonInstance ? null : text;
-    state.upload.vrpJsonPayload = isJsonInstance ? JSON.parse(text) : null;
-    state.upload.vrpFileName = file.name;
-    state.upload.routes = [];
-    state.upload.solutionInfo = null;
-    state.upload.roadGeojson = null;
-    state.upload.renderSummary = null;
-    resetRouteViewDefaults(state.upload.routes);
-    requestVisualFit();
-    await setSourceKind("upload", { fitMap: true });
-    setActiveTab("visualize");
-    showToast(`Loaded instance ${state.upload.instanceData.name || file.name}`);
-  } catch (error) {
-    console.error(error);
-    showToast(`Instance parse error: ${error.message || error}`);
-  }
-});
-
-solInput.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  if (!file) {
-    return;
-  }
-  if (!state.upload.instanceData) {
-    showToast("Load an instance file first.");
-    return;
-  }
-  try {
-    const text = await file.text();
-    const solutionPayload = parseUploadedSolutionText(text, file.name, state.upload.instanceData.dimension || state.upload.instanceData.coordinates?.length || 0);
-    state.upload.routes = solutionPayload.routes;
-    state.upload.solutionInfo = solutionPayload.info;
-    state.upload.roadGeojson = null;
-    state.upload.renderSummary = null;
-    resetRouteViewDefaults(state.upload.routes);
-    await setSourceKind("upload", { fitMap: false });
-    setActiveTab("visualize");
-    showToast(`Loaded solution with ${state.upload.routes.length} route(s)`);
-  } catch (error) {
-    console.error(error);
-    showToast(`Solution parse error: ${error.message || error}`);
-  }
-});
-
-metaInput.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  if (!file) {
-    return;
-  }
-  try {
-    const text = await file.text();
-    state.upload.meta = parseUploadedMetaText(text, file.name);
-    state.upload.roadGeojson = null;
-    state.upload.renderSummary = null;
-    requestVisualFit();
-    await setSourceKind("upload", { fitMap: true });
-    setActiveTab("visualize");
-    showToast(`Loaded metadata ${file.name}`);
-  } catch (error) {
-    console.error(error);
-    showToast(`Metadata parse error: ${error.message || error}`);
-  }
+animateBtn.addEventListener("click", () => {
+  void toggleRouteAnimation();
 });
 
 clearBtn.addEventListener("click", async () => {
@@ -1763,12 +1601,7 @@ clearBtn.addEventListener("click", async () => {
   routeSelectorCard.hidden = true;
   state.hiddenRoutes.clear();
   state.focusedRoute = null;
-  if (state.sourceKind === "upload") {
-    resetUploadState();
-    vrpInput.value = "";
-    solInput.value = "";
-    metaInput.value = "";
-  } else if (state.instanceRoute) {
+  if (state.instanceRoute) {
     await loadBenchmarkInstance(state.instanceRoute, state.objectiveFunction, { quiet: true });
     return;
   }
@@ -1778,9 +1611,10 @@ clearBtn.addEventListener("click", async () => {
 
 setupThemeToggle();
 browseBenchmarksBtn.href = routeHref("/benchmarks/");
-updateVisualModePanels();
 updateBenchmarkContextUi();
-await setSourceKind(state.sourceKind, { sync: false });
+if (state.instanceRoute) {
+  await loadBenchmarkInstance(state.instanceRoute, state.objectiveFunction, { quiet: true });
+}
 setActiveTab(state.activeTab, { sync: false });
 syncWorkbenchUrl();
 renderVisualState();

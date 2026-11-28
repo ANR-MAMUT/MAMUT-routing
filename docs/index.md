@@ -42,7 +42,7 @@ task done, reference to look things up, and explanation where the *why* matters.
 
     ---
 
-    The website's catalog, instance pages with route maps, objectives, publication history and the upload
+    The website's catalog, instance pages with route maps, objectives, publication history and the map
     workbench.
 
     [:octicons-arrow-right-24: Open the website](/)
