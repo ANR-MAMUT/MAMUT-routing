@@ -31,6 +31,7 @@ const state = {
   breadcrumbs: document.getElementById("breadcrumbTrail"),
   layout: document.getElementById("pageLayout"),
   status: document.getElementById("pageStatus"),
+  descriptionExpanded: false,
   catalogFilters: {
     problem: runtimeParams.get("problem") || "",
     family: runtimeParams.get("family") || "",
@@ -431,8 +432,12 @@ function setPage(title, intro, breadcrumbs = [], shell = "catalog") {
     state.layout.dataset.shell = shell;
   }
   if (state.aside) {
-    state.aside.hidden = shell === "home";
-    state.aside.setAttribute("aria-hidden", shell === "home" ? "true" : "false");
+    // "home" and "listing" are single-column shells: the aside is not part of the page.
+    const withoutAside = shell === "home" || shell === "listing";
+    state.aside.classList.remove("aside-fit");
+    state.aside.style.removeProperty("--aside-max");
+    state.aside.hidden = withoutAside;
+    state.aside.setAttribute("aria-hidden", withoutAside ? "true" : "false");
   }
   renderBreadcrumbs(breadcrumbs);
 }
@@ -531,6 +536,13 @@ function displayedCost(entry, { compactCost = false } = {}) {
   return formatCost(value);
 }
 
+// The label of the full binary64 display of a cost. It says "binary64" only
+// when that display differs from the 2-decimal headline, which is when a reader
+// would otherwise wonder why the page shows two different numbers.
+function binary64CostLabel(entry) {
+  return displayedCost(entry) === displayedCost(entry, { compactCost: true }) ? "Cost" : "Cost (binary64)";
+}
+
 function exactFractionHtml(value) {
   const label = value.denominator === "1" ? value.numerator : `${value.numerator} / ${value.denominator}`;
   return `<code class="exact-fraction">${escapeHtml(label)}</code>`;
@@ -602,14 +614,20 @@ function optimalBadgeIconHtml() {
   return `<img class="optimal-badge-icon" src="${siteAssetHref(OPTIMAL_BADGE_ICON_PATH)}" alt="" aria-hidden="true" />`;
 }
 
-function bksLinkChip(formatted, entry) {
+// A BKS cost as the link to its JSON record. A claim of optimality rides on the
+// link (check icon, tooltip), which is why setupCatalogClaimTooltips looks for
+// `.bks-cost-link.optimal`.
+function bksCostLink(entry) {
   const info = claimInfo(entry);
   const icon = info ? optimalBadgeIconHtml() : "";
   const flag = info?.warning ? ' <span class="claim-flag" aria-label="Profile warning">⚠</span>' : "";
-  const title = [info?.title, formatted.title, "Open BKS JSON"].filter(Boolean).join(" · ");
-  const label = `${icon}${formatted.labelHtml}${flag}`;
-  if (!entry.artifact_path) return badgeWithTitleHtml(label, title);
-  return `<a class="bks-link-chip${info ? " optimal" : ""}" href="${artifactHref(entry.artifact_path)}" target="_blank" rel="noopener" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${label}<span class="bks-link-chip-glyph" aria-hidden="true">↗</span>${info ? claimTooltip(info, true) : ""}</a>`;
+  const label = `${icon}${costSpan(displayedCost(entry, { compactCost: true }))}${flag}`;
+  const describes = [info?.title, formatObjectiveBadge(entry).title].filter(Boolean);
+  if (!entry.artifact_path) {
+    return `<span class="bks-cost" title="${escapeHtml(describes.join(" · "))}">${label}</span>`;
+  }
+  const title = [...describes, "Open BKS JSON"].join(" · ");
+  return `<a class="bks-cost bks-cost-link${info ? " optimal" : ""}" href="${artifactHref(entry.artifact_path)}" target="_blank" rel="noopener" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">${label}<span class="bks-cost-glyph" aria-hidden="true">↗</span>${info ? claimTooltip(info, true) : ""}</a>`;
 }
 
 function setupCatalogClaimTooltips() {
@@ -629,7 +647,7 @@ function setupCatalogClaimTooltips() {
     active.style.top = `${top}px`;
   };
   function show(event) {
-    const chip = event.target.closest?.(".bks-link-chip.optimal");
+    const chip = event.target.closest?.(".bks-cost-link.optimal");
     const tip = chip?.querySelector(".claim-tooltip[popover]");
     if (!tip?.showPopover || active === tip) return;
     dismiss();
@@ -653,27 +671,16 @@ function setupCatalogClaimTooltips() {
   window.addEventListener("resize", position);
 }
 
+// The one-sentence reading of a BKS value, used as the tooltip of its cost.
 function formatObjectiveBadge(entry) {
   const costPlain = displayedCost(entry, { compactCost: true });
-  const costHtml = costSpan(costPlain);
-  const objective = escapeHtml(entry.objective_function);
   if (isHierarchicalObjective(entry) && entry.num_routes != null) {
-    const routesHtml = `<span class="badge-cost">${escapeHtml(String(entry.num_routes))}</span>`;
-    return {
-      labelHtml: `${objective} · ${routesHtml} / ${costHtml}`,
-      title: `Hierarchical objective: vehicles / cost = ${entry.num_routes} / ${costPlain}`,
-    };
+    return { title: `Hierarchical objective: vehicles / cost = ${entry.num_routes} / ${costPlain}` };
   }
   if (entry.num_routes != null) {
-    return {
-      labelHtml: `${objective} · ${escapeHtml(String(entry.num_routes))} / ${costHtml}`,
-      title: `Mono-cost objective: vehicles / cost = ${entry.num_routes} / ${costPlain}`,
-    };
+    return { title: `Mono-cost objective: vehicles / cost = ${entry.num_routes} / ${costPlain}` };
   }
-  return {
-    labelHtml: `${objective} · ${costHtml}`,
-    title: `Mono-cost objective: cost = ${costPlain}`,
-  };
+  return { title: `Mono-cost objective: cost = ${costPlain}` };
 }
 
 function renderCard(title, body) {
@@ -800,18 +807,21 @@ function renderStatGrid(entries) {
     .join("")}</dl>`;
 }
 
+// The sub-listings of a family (its sizes, places, variants) as a wrap of links
+// with their instance counts: a vertical list spent a line of the column per
+// entry, and a family can have a hundred places.
 function renderSubrouteList(title, entries) {
   if (!entries || entries.length === 0) {
     return "";
   }
   return renderCard(
     title,
-    `<ul class="link-list">${entries
+    `<div class="subroute-chips${entries.length > 12 ? " scroll" : ""}">${entries
       .map(
         (entry) =>
-          `<li><a href="${routeHref(entry.route_path)}">${escapeHtml(entry.label)}</a> <span class="meta-line">${escapeHtml(entry.instance_count)} instances · ${escapeHtml(entry.bks_count)} BKS</span></li>`,
+          `<a class="selector-chip" href="${routeHref(entry.route_path)}" title="${escapeHtml(entry.instance_count)} instances · ${escapeHtml(entry.bks_count)} BKS">${escapeHtml(entry.label)} <span class="chip-count">${escapeHtml(entry.instance_count)}</span></a>`,
       )
-      .join("")}</ul>`,
+      .join("")}</div>`,
   );
 }
 
@@ -830,6 +840,126 @@ function renderFacetList(facets) {
       )
       .join(""),
   );
+}
+
+// ── Filter controls shared by the family pages, the index results and the workbench ──
+
+// A size filter is a range of customer counts, "low-high", or one count.
+// Anything else (an empty string, a stale link) is no filter.
+function parseSizeRange(text) {
+  const match = String(text ?? "").match(/^(\d+)(?:-(\d+))?$/);
+  if (!match) return null;
+  const first = Number(match[1]);
+  const second = match[2] === undefined ? first : Number(match[2]);
+  return { low: Math.min(first, second), high: Math.max(first, second) };
+}
+
+function sizeRangeMatches(text, count) {
+  const range = parseSizeRange(text);
+  return !range || (Number(count) >= range.low && Number(count) <= range.high);
+}
+
+// A size range as a slider with two thumbs. It steps over the sizes that exist
+// (25, 50, 100, 200, ...), not over every integer: a published family has a few
+// sizes spread over two orders of magnitude, and a linear scale would put most
+// of them within a few pixels of each other.
+function renderRangeFilter({ key, label, values, selected }) {
+  const sizes = [...new Set((values || []).map(Number).filter(Number.isFinite))].sort((left, right) => left - right);
+  const range = parseSizeRange(selected);
+  if (sizes.length < 2) {
+    // Nothing to slide over. A range that is applied must still be in sight and
+    // removable: it goes on filtering the list and what the other controls offer.
+    if (!range) return "";
+    const applied = range.low === range.high ? String(range.low) : `${range.low} to ${range.high}`;
+    return `<div class="field chip-filter" role="group" aria-label="${escapeHtml(label)}"><span>${escapeHtml(label)}</span><div class="chip-row"><button type="button" class="selector-chip active" data-filter-chip="${escapeHtml(key)}" data-value="${escapeHtml(selected)}" aria-pressed="true" title="Remove this size range">${escapeHtml(applied)} <span class="chip-count" aria-hidden="true">×</span></button></div></div>`;
+  }
+  const last = sizes.length - 1;
+  let lowIndex = 0;
+  let highIndex = last;
+  if (range) {
+    // The thumbs sit on the first and last existing size inside the range.
+    const first = sizes.findIndex((size) => size >= range.low);
+    let lastInside = -1;
+    sizes.forEach((size, index) => { if (size <= range.high) lastInside = index; });
+    if (first !== -1 && lastInside >= first) {
+      lowIndex = first;
+      highIndex = lastInside;
+    } else {
+      lowIndex = highIndex = first === -1 ? last : first;
+    }
+  }
+  const text = range ? (range.low === range.high ? String(range.low) : `${range.low} to ${range.high}`) : `${sizes[0]} to ${sizes[last]}`;
+  const left = (lowIndex / last) * 100;
+  const right = (1 - highIndex / last) * 100;
+  return `<div class="field range-filter" data-range-filter="${escapeHtml(key)}" data-range-values="${sizes.join(",")}"><span>${escapeHtml(label)} <output data-range-output>${escapeHtml(text)}</output></span><div class="range-slider"><div class="range-slider-fill" data-range-fill style="left:${left.toFixed(2)}%;right:${right.toFixed(2)}%"></div><input type="range" min="0" max="${last}" step="1" value="${lowIndex}" data-range-low aria-label="${escapeHtml(label)}: fewest" /><input type="range" min="0" max="${last}" step="1" value="${highIndex}" data-range-high aria-label="${escapeHtml(label)}: most" /></div></div>`;
+}
+
+const CHIP_FILTER_MAX_OPTIONS = 5;
+
+// A filter as a row of toggles while its choices are few enough to read at a
+// glance: one click instead of opening a list, and the choices are on the page
+// before any is made. A longer list stays a select. `options` is
+// [{ value, label, count }]; a control that offers no choice returns "".
+// `withAll: false` is for a choice that always has a value (the problem class
+// and family of the workbench).
+function renderChoiceFilter({ key, label, options, selected, selectAttribute, keepWhenSingle = false, withAll = true }) {
+  if (options.length === 0 || (options.length === 1 && !selected && !keepWhenSingle)) return "";
+  if (options.length > CHIP_FILTER_MAX_OPTIONS) {
+    return `<label class="field"><span>${escapeHtml(label)}</span><select ${selectAttribute}="${escapeHtml(key)}">${withAll ? '<option value="">All</option>' : ""}${options.map((option) => `<option value="${escapeHtml(option.value)}"${option.value === selected ? " selected" : ""}>${escapeHtml(option.label)} (${escapeHtml(option.count)})</option>`).join("")}</select></label>`;
+  }
+  const chip = (value, text, count, active) =>
+    `<button type="button" class="selector-chip${active ? " active" : ""}" data-filter-chip="${escapeHtml(key)}" data-value="${escapeHtml(value)}" aria-pressed="${active ? "true" : "false"}">${escapeHtml(text)}${count == null ? "" : ` <span class="chip-count">${escapeHtml(count)}</span>`}</button>`;
+  return `<div class="field chip-filter" role="group" aria-label="${escapeHtml(label)}"><span>${escapeHtml(label)}</span><div class="chip-row">${withAll ? chip("", "All", null, !selected) : ""}${options.map((option) => chip(option.value, option.label, option.count, option.value === selected)).join("")}</div></div>`;
+}
+
+// Wires the controls above inside `root`: onChange(key, value, focusSelector)
+// fires for a chip click, a select change and a released slider thumb. A change
+// re-renders the controls, so the caller is handed the selector of the control
+// that was used and puts the focus back on it (keyboard users keep their place).
+function bindFilterControls(root, selectAttribute, onChange) {
+  const quoted = (value) => String(value).replace(/["\\]/g, "\\$&");
+  root.querySelectorAll(`[${selectAttribute}]`).forEach((select) => {
+    select.addEventListener("change", () => {
+      const key = select.getAttribute(selectAttribute);
+      onChange(key, select.value, `[${selectAttribute}="${quoted(key)}"]`);
+    });
+  });
+  root.querySelectorAll("[data-filter-chip]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.filterChip;
+      // Clicking the chosen chip again clears it, like its "All" neighbour.
+      const value = button.classList.contains("active") ? "" : button.dataset.value;
+      onChange(key, value, `[data-filter-chip="${quoted(key)}"][data-value="${quoted(value)}"]`);
+    });
+  });
+  root.querySelectorAll("[data-range-filter]").forEach((box) => {
+    const sizes = box.dataset.rangeValues.split(",").map(Number);
+    const last = sizes.length - 1;
+    const low = box.querySelector("[data-range-low]");
+    const high = box.querySelector("[data-range-high]");
+    const fill = box.querySelector("[data-range-fill]");
+    const output = box.querySelector("[data-range-output]");
+    const paint = () => {
+      const lowIndex = Number(low.value);
+      const highIndex = Number(high.value);
+      fill.style.left = `${(lowIndex / last) * 100}%`;
+      fill.style.right = `${(1 - highIndex / last) * 100}%`;
+      output.textContent = lowIndex === highIndex ? String(sizes[lowIndex]) : `${sizes[lowIndex]} to ${sizes[highIndex]}`;
+      // Two thumbs on the last stop: only the lower one can still move, so it goes on top.
+      low.style.zIndex = lowIndex >= last ? "3" : "";
+    };
+    const commit = (thumb) => () => {
+      const lowIndex = Number(low.value);
+      const highIndex = Number(high.value);
+      const value = lowIndex === 0 && highIndex === last ? "" : `${sizes[lowIndex]}-${sizes[highIndex]}`;
+      onChange(box.dataset.rangeFilter, value, `[data-range-filter="${quoted(box.dataset.rangeFilter)}"] [data-range-${thumb}]`);
+    };
+    low.addEventListener("input", () => { if (Number(low.value) > Number(high.value)) low.value = high.value; paint(); });
+    high.addEventListener("input", () => { if (Number(high.value) < Number(low.value)) high.value = low.value; paint(); });
+    low.addEventListener("change", commit("low"));
+    high.addEventListener("change", commit("high"));
+    paint();
+  });
 }
 
 const COLLECTION_FILTER_QUERY_KEYS = {
@@ -853,9 +983,21 @@ function collectionFacetValues(item, key) {
 
 function collectionItemMatchesFacets(item, ignoredKey = null) {
   return Object.keys(COLLECTION_FILTER_QUERY_KEYS).every((key) => {
-    if (key === ignoredKey || !state.collectionFilters[key]) return true;
-    return collectionFacetValues(item, key).includes(state.collectionFilters[key]);
+    const selected = state.collectionFilters[key];
+    if (key === ignoredKey || !selected) return true;
+    // Size is a range of customer counts, not one bucket.
+    if (key === "size_bucket") return sizeRangeMatches(selected, item.num_customers);
+    return collectionFacetValues(item, key).includes(selected);
   });
+}
+
+// A link from before the slider names one size bucket ("n=100"). It becomes the
+// range of customer counts that bucket holds, so it selects the same instances.
+function migrateSizeBucketFilter(payload) {
+  const selected = state.collectionFilters.size_bucket;
+  if (!selected || parseSizeRange(selected)) return;
+  const counts = payload.items.filter((item) => item.locator?.size_bucket === selected).map((item) => item.num_customers).filter(Number.isFinite);
+  state.collectionFilters.size_bucket = counts.length > 0 ? `${minOf(counts)}-${maxOf(counts)}` : "";
 }
 
 function collectionFacetOptions(payload, facet) {
@@ -870,14 +1012,33 @@ function collectionFacetOptions(payload, facet) {
     .sort((left, right) => String(left.label).localeCompare(String(right.label), undefined, { numeric: true }));
 }
 
-function renderCollectionFilterSelect(payload, facet) {
-  const options = collectionFacetOptions(payload, facet);
+// One facet of a family page as the control that suits it: a slider for the
+// size, toggles for a handful of choices, a select for a long list.
+function renderCollectionFilterControl(payload, facet) {
   const selected = state.collectionFilters[facet.key];
+  if (facet.key === "size_bucket") {
+    const values = payload.items.filter((item) => collectionItemMatchesFacets(item, facet.key)).map((item) => item.num_customers);
+    return renderRangeFilter({ key: facet.key, label: "Customers", values, selected });
+  }
+  const options = collectionFacetOptions(payload, facet);
   if (selected && !options.some((option) => option.value === selected)) {
     const sourceOption = (facet.options || []).find((option) => option.value === selected);
     options.push({ value: selected, label: sourceOption?.label || selected, count: 0 });
   }
-  return `<label class="field"><span>${escapeHtml(facet.label)}</span><select data-collection-filter="${escapeHtml(facet.key)}"><option value="">All</option>${options.map((option) => `<option value="${escapeHtml(option.value)}"${state.collectionFilters[facet.key] === option.value ? " selected" : ""}>${escapeHtml(option.label)} (${escapeHtml(option.count)})</option>`).join("")}</select></label>`;
+  // Codes gain their words and places read as names, as in the table beside the filters.
+  const readable = (option) => {
+    if (facet.key === "place_slug") return placeLabel(option.label);
+    if (facet.key === "historical_topology_type" && TOPOLOGY_LABELS[option.value]) return `${option.value} · ${TOPOLOGY_LABELS[option.value]}`;
+    if (facet.key === "historical_tw_type" && TW_TYPE_LABELS[option.value]) return `${option.value} · ${TW_TYPE_LABELS[option.value]}`;
+    return option.label;
+  };
+  return renderChoiceFilter({
+    key: facet.key,
+    label: facet.label,
+    options: options.map((option) => ({ ...option, label: readable(option) })),
+    selected,
+    selectAttribute: "data-collection-filter",
+  });
 }
 
 function collectionSearchMatches(item) {
@@ -980,19 +1141,99 @@ function syncCollectionFilterUrl() {
 function renderCollectionFilterCard(payload, matchingCount) {
   return renderCard(
     "Filter instances",
-    `<div class="collection-filter-grid">${(payload.filter_facets || []).map((facet) => renderCollectionFilterSelect(payload, facet)).join("")}<label class="field"><span>Search</span><input data-collection-search type="search" value="${escapeHtml(state.collectionFilters.search)}" placeholder="Instance or base name" /></label><label class="field"><span>Sort</span><select data-collection-sort><option value="size-name">Size, name</option><option value="name">Name</option><option value="cost">BKS cost</option><option value="routes">Routes</option></select></label></div><p class="meta-line" data-collection-count>${matchingCount} of ${payload.items.length} instances</p><button class="button-link collection-filter-reset" type="button" data-collection-reset>Reset filters</button>`,
+    `<div class="collection-filter-grid">${(payload.filter_facets || []).map((facet) => renderCollectionFilterControl(payload, facet)).join("")}<label class="field"><span>Search</span><input data-collection-search type="search" value="${escapeHtml(state.collectionFilters.search)}" placeholder="Instance or base name" /></label><label class="field"><span>Sort</span><select data-collection-sort><option value="size-name">Size, name</option><option value="name">Name</option><option value="cost">BKS cost</option><option value="routes">Routes</option></select></label></div><div class="collection-filter-foot"><p class="meta-line" data-collection-count>${matchingCount} of ${payload.items.length} instances</p><button class="mini-link" type="button" data-collection-reset>Reset filters</button></div>`,
   );
 }
 
-function renderProblemCards(problems) {
-  return `<div class="problem-grid">${problems
-    .map(
-      (problem) =>
-        `<article class="mini-card"><h3>${escapeHtml(problem.problem_type)}</h3><p>${escapeHtml(problem.family_count)} families · ${escapeHtml(problem.instance_count)} instances · ${escapeHtml(problem.bks_count)} BKS</p><div class="badge-row">${problem.supported_objective_functions
-          .map((objective) => badge(objective))
-          .join("")}</div><div class="inline-actions"><a class="button-link primary" href="${routeHref(problem.route_path)}">Browse ${escapeHtml(problem.problem_type)}</a></div></article>`,
-    )
-    .join("")}</div>`;
+// The four problem classes spelled out: the acronym alone tells a newcomer nothing.
+const PROBLEM_TYPE_NAMES = {
+  CVRP: "Capacitated vehicle routing",
+  VRPTW: "Vehicle routing with time windows",
+  TDVRPTW: "Time-dependent vehicle routing with time windows",
+  TDVRP: "Time-dependent vehicle routing",
+};
+
+// "2 families · 510 instances · 510 BKS", where a line break can only fall
+// between two facts, never between a number and its unit.
+function countLine(parts) {
+  const kept = parts.filter(Boolean);
+  return `<p class="count-line">${kept.map((part, index) => `<span>${escapeHtml(part)}${index < kept.length - 1 ? " ·" : ""}</span>`).join(" ")}</p>`;
+}
+
+function customerRangeText(low, high) {
+  if (low == null || high == null) return "";
+  return low === high ? `${low} customers` : `${low} to ${high} customers`;
+}
+
+// What each problem class adds to plain capacitated routing. The four acronyms
+// differ by exactly these two constraints, which the names alone do not teach.
+const PROBLEM_TYPE_FEATURES = {
+  CVRP: { timeWindows: false, timeDependent: false },
+  VRPTW: { timeWindows: true, timeDependent: false },
+  TDVRPTW: { timeWindows: true, timeDependent: true },
+  TDVRP: { timeWindows: false, timeDependent: true },
+};
+
+// A yes/no cell. The words are for screen readers on a wide screen and for
+// everyone once the columns stack, where a bare tick would mean nothing.
+function featureCell(present, label) {
+  return present
+    ? `<div class="listing-cell-mark"><span class="listing-mark" aria-hidden="true">✓</span><span class="listing-unit"> ${escapeHtml(label)}</span></div>`
+    : `<div class="listing-cell-mark listing-cell-empty"><span class="meta-line" aria-hidden="true">–</span><span class="listing-unit"> no ${escapeHtml(label)}</span></div>`;
+}
+
+// The problem classes, one row each, in the same row list as the families of a
+// problem page. The feature columns exist only while every listed class is one
+// this page knows the constraints of.
+function renderProblemRows(problems) {
+  const showFeatures = problems.length > 0 && problems.every((problem) => PROBLEM_TYPE_FEATURES[problem.problem_type]);
+  const head = `<div class="listing-row listing-row-head" aria-hidden="true"><span>Problem class</span>${showFeatures ? '<span class="listing-cell-mark">Time windows</span><span class="listing-cell-mark">Time-dependent</span>' : ""}<span class="listing-cell-num">Families</span><span class="listing-cell-num">Instances</span><span>Objectives</span><span></span></div>`;
+  const rows = problems
+    .map((problem) => {
+      const fullName = PROBLEM_TYPE_NAMES[problem.problem_type];
+      const features = PROBLEM_TYPE_FEATURES[problem.problem_type];
+      const featureCells = showFeatures
+        ? `${featureCell(features.timeWindows, "time windows")}${featureCell(features.timeDependent, "time-dependent travel times")}`
+        : "";
+      const bksNote = problem.bks_count === problem.instance_count
+        ? ""
+        : `<div class="listing-note">${escapeHtml(problem.bks_count)} BKS</div>`;
+      const objectives = (problem.supported_objective_functions || []).map((objective) => badge(objective, true)).join("");
+      return `<div class="listing-row" role="listitem"><div class="listing-cell-main"><a class="listing-name" href="${routeHref(problem.route_path)}">${escapeHtml(problem.problem_type)}</a>${fullName ? `<p class="listing-summary">${escapeHtml(fullName)}</p>` : ""}</div>${featureCells}<div class="listing-cell-num">${escapeHtml(problem.family_count)}<span class="listing-unit"> ${problem.family_count === 1 ? "family" : "families"}</span></div><div class="listing-cell-num">${escapeHtml(problem.instance_count)}<span class="listing-unit"> instances</span>${bksNote}</div><div class="badge-row">${objectives}</div><span class="listing-chevron" aria-hidden="true">→</span></div>`;
+    })
+    .join("");
+  return `<div class="listing-table problem-listing${showFeatures ? " with-features" : ""}" role="list">${head}${rows}</div>`;
+}
+
+// Which family exists under which problem class, with its instance count. A
+// family such as Poryos2026 lives under all four; the problem pages each show
+// one column of this, and nothing else shows it whole. Every count is a link to
+// that family's page.
+function renderFamilyMatrix(pairs, problems) {
+  const columns = problems.map((problem) => problem.problem_type);
+  const byFamily = new Map();
+  for (const pair of pairs) {
+    if (!byFamily.has(pair.family)) byFamily.set(pair.family, new Map());
+    byFamily.get(pair.family).set(pair.problem, pair);
+  }
+  const families = [...byFamily.keys()].sort(compareCatalogText);
+  if (families.length === 0 || columns.length === 0) return "";
+  const head = `<tr><th scope="col">Family</th>${problems.map((problem) => `<th scope="col" class="matrix-num"><a href="${routeHref(problem.route_path)}">${escapeHtml(problem.problem_type)}</a></th>`).join("")}<th scope="col" class="matrix-num">All</th></tr>`;
+  const rows = families
+    .map((family) => {
+      const cells = columns
+        .map((problem) => {
+          const pair = byFamily.get(family).get(problem);
+          return pair
+            ? `<td class="matrix-num"><a href="${routeHref(pair.routePath)}" title="${escapeHtml(family)} under ${escapeHtml(problem)}: ${escapeHtml(pair.count)} instances">${escapeHtml(pair.count)}</a></td>`
+            : '<td class="matrix-num matrix-empty"><span aria-hidden="true">–</span><span class="visually-hidden">none</span></td>';
+        })
+        .join("");
+      const total = [...byFamily.get(family).values()].reduce((sum, pair) => sum + pair.count, 0);
+      return `<tr><th scope="row">${escapeHtml(family)}</th>${cells}<td class="matrix-num matrix-total">${escapeHtml(total)}</td></tr>`;
+    })
+    .join("");
+  return `<section class="listing-section"><h2 class="listing-heading">Families by problem class</h2><p class="meta-line">Instances of each family under each problem class. A count opens that family.</p><div class="table-wrap"><table class="family-matrix"><thead>${head}</thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function renderHomeStats(payload) {
@@ -1048,7 +1289,7 @@ function renderHomePreviewFallback(payload) {
       <p>Open the catalog or workbench to inspect route SVGs and OSM-backed road geometry for published instances.</p>
       <div class="inline-actions">
         <a class="button-link primary" href="${routeHref(payload.workbench_route_path)}">Open Workbench</a>
-        <a class="button-link" href="${routeHref(payload.benchmarks_route_path)}">Browse Benchmarks</a>
+        <a class="button-link" href="${routeHref(payload.benchmarks_route_path)}">Browse benchmarks</a>
       </div>
     </article>
   </div>`;
@@ -1259,19 +1500,145 @@ function activateHomePreviewLibrary(samples) {
   }, HOME_PREVIEW_ROTATION_MS);
 }
 
-function renderFamilyCards(families) {
-  return `<div class="family-grid">${families
-    .map(
-      (family) => {
-        const contextAction = family.context_route_path
-          ? `<a class="button-link" href="${routeHref(family.context_route_path)}">Description</a>`
-          : "";
-        return `<article class="mini-card"><h3>${escapeHtml(family.benchmark_name)}</h3><p>${escapeHtml(family.instance_count)} instances · ${escapeHtml(family.bks_count)} BKS</p><div class="badge-row">${family.metric_variants.map((variant) => badge(variant)).join("")}${family.supported_objective_functions
-          .map((objective) => badge(objective, true))
-          .join("")}</div><div class="inline-actions"><a class="button-link primary" href="${routeHref(family.route_path)}">Open family</a>${contextAction}</div></article>`;
-      },
-    )
-    .join("")}</div>`;
+// Where a customer count falls on a log scale shared by the listed families:
+// 0 at the smallest count on the page, 1 at the largest. Family sizes run from
+// 10 to several thousand customers, so a linear scale would press every small
+// family against the left edge.
+function logScalePosition(value, low, high) {
+  if (!(value > 0) || !(low > 0) || !(high > low)) return 0;
+  return Math.min(1, Math.max(0, Math.log(value / low) / Math.log(high / low)));
+}
+
+// The customer range of one family as a bar on the page's shared scale.
+function renderCustomerRange(family, scale) {
+  const low = family.min_customers;
+  const high = family.max_customers;
+  if (low == null || high == null || !scale) return '<span class="meta-line">—</span>';
+  // A point (a single size) still gets a visible mark.
+  const start = scale.high > scale.low ? logScalePosition(low, scale.low, scale.high) * 100 : 0;
+  const end = scale.high > scale.low ? logScalePosition(high, scale.low, scale.high) * 100 : 100;
+  const width = Math.max(end - start, 2);
+  const left = Math.min(start, 100 - width);
+  const label = low === high ? String(low) : `${low} to ${high}`;
+  return `<div class="range-track"><i style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%"></i></div><div class="family-range-text">${escapeHtml(label)}<span class="listing-unit"> customers</span></div>`;
+}
+
+// The families of a problem class, one row each, with what a reader compares
+// (size, instance count, objective) in aligned columns. A grid of cards made
+// that a hunt across two dimensions. The family name is the row's link and
+// stretches over the whole row; the units are spoken to a screen reader and
+// shown when the columns stack on a narrow screen.
+function renderFamilyRows(families) {
+  const lows = families.map((family) => family.min_customers).filter(Number.isFinite);
+  const highs = families.map((family) => family.max_customers).filter(Number.isFinite);
+  const scale = lows.length > 0 && highs.length > 0 ? { low: minOf(lows), high: maxOf(highs) } : null;
+  const showMetrics = families.some((family) => (family.metric_variants || []).length > 0);
+  const scaleHead = scale && scale.high > scale.low
+    ? `<span class="family-scale-ends"><span>${escapeHtml(scale.low)}</span><span>customers, log scale</span><span>${escapeHtml(scale.high)}</span></span>`
+    : "<span>Customers</span>";
+  const head = `<div class="listing-row listing-row-head" aria-hidden="true"><span>Family</span>${scaleHead}<span class="listing-cell-num">Instances</span>${showMetrics ? "<span>Metrics</span>" : ""}<span>Objective</span><span></span></div>`;
+  const rows = families
+    .map((family) => {
+      const summary = family.context_summary
+        ? `<p class="listing-summary">${renderMarkdownInline(family.context_summary)}</p>`
+        : "";
+      // Only said when it is news: a family whose BKS count is not its instance count.
+      const bksNote = family.bks_count === family.instance_count
+        ? ""
+        : `<div class="listing-note">${escapeHtml(family.bks_count)} BKS</div>`;
+      const metrics = (family.metric_variants || []).map((variant) => badge(variant)).join("");
+      const metricsCell = showMetrics
+        ? `<div class="badge-row${metrics ? "" : " listing-cell-empty"}">${metrics || '<span class="meta-line">—</span>'}</div>`
+        : "";
+      const objectives = (family.supported_objective_functions || []).map((objective) => badge(objective, true)).join("");
+      return `<div class="listing-row" role="listitem"><div class="listing-cell-main"><a class="listing-name" href="${routeHref(family.route_path)}">${escapeHtml(family.benchmark_name)}</a>${summary}</div><div class="family-cell-range">${renderCustomerRange(family, scale)}</div><div class="listing-cell-num">${escapeHtml(family.instance_count)}<span class="listing-unit"> instances</span>${bksNote}</div>${metricsCell}<div class="badge-row">${objectives || '<span class="meta-line">No BKS</span>'}</div><span class="listing-chevron" aria-hidden="true">→</span></div>`;
+    })
+    .join("");
+  return `<div class="listing-table family-listing${showMetrics ? " with-metrics" : ""}" role="list">${head}${rows}</div>`;
+}
+
+// The heading of a problem page: which problem this is, in words, and its totals.
+function renderProblemHeader(payload) {
+  const fullName = PROBLEM_TYPE_NAMES[payload.problem_type];
+  const lows = payload.families.map((family) => family.min_customers).filter(Number.isFinite);
+  const highs = payload.families.map((family) => family.max_customers).filter(Number.isFinite);
+  const range = lows.length > 0 && highs.length > 0 ? customerRangeText(minOf(lows), maxOf(highs)) : "";
+  const families = payload.families.length;
+  return `<header class="record-head"><h1 class="record-title">${escapeHtml(payload.problem_type)}${fullName ? ` <span class="record-title-gloss">${escapeHtml(fullName)}</span>` : ""}</h1>${countLine([`${families} ${families === 1 ? "family" : "families"}`, `${payload.summary.instance_count} instances`, `${payload.summary.bks_count} BKS`, range])}</header>`;
+}
+
+// Solomon's class letters and horizon types, spelled out next to the code the
+// instance names carry (C101 is class C, type 1).
+const TOPOLOGY_LABELS = { C: "clustered", R: "random", RC: "mixed" };
+const TW_TYPE_LABELS = { 1: "short horizon", 2: "long horizon" };
+
+function codeWithLabel(code, labels) {
+  if (!code) return '<span class="meta-line">—</span>';
+  const label = labels[code];
+  return label ? `${escapeHtml(code)} <span class="cell-gloss">· ${escapeHtml(label)}</span>` : escapeHtml(code);
+}
+
+// hong_kong -> Hong Kong, for display only: links and filters keep the slug.
+function placeLabel(slug) {
+  return String(slug ?? "").split("_").filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}
+
+function listedObjectives(items) {
+  const names = new Set();
+  for (const item of items || []) {
+    for (const entry of item.objective_availability || []) names.add(entry.objective_function);
+  }
+  return [...names];
+}
+
+// The BKS columns of an instance table: one line per BKS, routes and cost in
+// columns of their own so a column of costs can be read down. The route count
+// is centred in its column; the cost is right-aligned and, on a family page,
+// ends the row at the right edge of the table.
+// A listing with a single objective names it once, in the caption; only a
+// mixed listing spends a column on it.
+function bksColumns(items) {
+  const showObjective = listedObjectives(items).length > 1;
+  const span = showObjective ? 3 : 2;
+  const lines = (entries, render) => entries.map((entry) => `<div class="bks-line">${render(entry)}</div>`).join("");
+  const routesHtml = (entry) => {
+    if (entry.num_routes == null) return '<span class="meta-line">—</span>';
+    const value = escapeHtml(String(entry.num_routes));
+    // Under a hierarchical objective the fleet size is the first criterion, so it reads as part of the value.
+    return isHierarchicalObjective(entry) ? `<span class="badge-cost">${value}</span>` : value;
+  };
+  return {
+    span,
+    header: `${showObjective ? "<th>Objective</th>" : ""}<th class="table-cell-routes">Routes</th><th class="table-cell-num">BKS cost</th>`,
+    cells(item) {
+      const entries = item.objective_availability || [];
+      if (entries.length === 0) return `<td colspan="${span}" class="table-cell-num"><span class="meta-line">No BKS</span></td>`;
+      const objectiveCell = showObjective ? `<td>${lines(entries, (entry) => badge(entry.objective_function))}</td>` : "";
+      return `${objectiveCell}<td class="table-cell-routes">${lines(entries, routesHtml)}</td><td class="table-cell-num">${lines(entries, bksCostLink)}</td>`;
+    },
+  };
+}
+
+function instanceActionsCell(item) {
+  const workbenchLink = supportsWorkbenchInstance(item)
+    ? `<a class="mini-link" href="${routeHref('/workbench/')}?instance=${encodeURIComponent(item.route_path)}">Workbench</a>`
+    : "";
+  return `<td><div class="inline-actions"><a class="mini-link" href="${routeHref(item.route_path)}">Open</a>${workbenchLink}</div></td>`;
+}
+
+// What sits above an instance table: the objective every listed BKS is measured
+// under, and how the rows behave. Both used to be easy to miss: the objective
+// was repeated inside every row, the hint sat below the last one.
+function renderTableCaption(items, options = {}) {
+  const objectives = listedObjectives(items);
+  const parts = [];
+  if (objectives.length === 1) {
+    parts.push(`<span>BKS objective <a class="badge" href="${routeHref("/objectives/")}" title="How ${escapeHtml(objectives[0])} is evaluated">${escapeHtml(objectives[0])}</a></span>`);
+  }
+  if (options.inspector === true && items.length > 0) {
+    parts.push('<span class="table-caption-hint">Click a row to inspect · ⏎ opens the full record</span>');
+  }
+  return parts.length ? `<div class="table-caption">${parts.join("")}</div>` : "";
 }
 
 function renderInstanceRows(items, options = {}) {
@@ -1279,30 +1646,39 @@ function renderInstanceRows(items, options = {}) {
     return `<div class="empty-state">No instances are present in this slice.</div>`;
   }
   const inspector = options.inspector === true;
-  const actionsHeader = inspector ? "" : "<th>Actions</th>";
-  return `<div class="table-wrap"><table><thead><tr><th>Instance</th><th>Size</th><th>Context</th><th>Objectives</th>${actionsHeader}</tr></thead><tbody>${items
+  // `scope` is the whole listing when `items` is one page of it: the columns
+  // must not change, or hide which family a row is from, as more rows are shown.
+  const scope = options.scope || items;
+  const bks = bksColumns(scope);
+  // A column exists only when it tells the listed rows apart. A listing that
+  // spans families says which family each row is from, and leaves the
+  // family-specific columns (place, Solomon class) to the family pages.
+  const distinct = (read) => new Set(scope.map(read).filter(Boolean)).size;
+  const problemCount = distinct((item) => item.locator?.problem_type);
+  const showFamily = distinct((item) => `${item.locator?.problem_type} ${item.locator?.benchmark_name}`) > 1;
+  const showVariant = distinct((item) => item.locator?.metric_variant) > 1;
+  const showPlace = !showFamily && scope.some((item) => item.place_slug);
+  const showTopology = !showFamily && scope.some((item) => item.historical_topology_type);
+  const showTwType = !showFamily && scope.some((item) => item.historical_tw_type);
+  const header = `<th>Instance</th>${showFamily ? "<th>Family</th>" : ""}${showVariant ? "<th>Variant</th>" : ""}<th class="table-cell-num">Customers</th>${showPlace ? "<th>Place</th>" : ""}${showTopology ? "<th>Topology</th>" : ""}${showTwType ? "<th>TW type</th>" : ""}${bks.header}${inspector ? "" : "<th>Actions</th>"}`;
+  // On a family page the cost is the last column (no actions follow it): see centreRoutesColumn.
+  return `<div class="table-wrap"><table class="instance-table${inspector ? " cost-last" : ""}"><thead><tr>${header}</tr></thead><tbody>${items
     .map((item) => {
-      const contextParts = [item.place_slug, item.historical_topology_type, item.historical_tw_type && `TW${item.historical_tw_type}`].filter(Boolean);
-      const objectiveBadges = item.objective_availability
-        .map((entry) => {
-          const formatted = formatObjectiveBadge(entry);
-          return bksLinkChip(formatted, entry);
-        })
-        .join("");
-      const objectiveCell = objectiveBadges
-        ? `<div class="bks-link-chip-row">${objectiveBadges}</div>`
-        : '<span class="meta-line">No BKS</span>';
       const rowTitle = `${item.instance_id}\n${item.artifact_vrp_json_path}`;
       const vrpHref = artifactHref(item.artifact_vrp_json_path);
       const nameCell = `<a class="vrp-link" href="${vrpHref}" target="_blank" rel="noopener" title="Open ${escapeHtml(item.display_name)}.vrp.json">${escapeHtml(item.display_name)}</a>`;
-      const baseCells = `<td class="table-cell-mono">${nameCell}</td><td class="table-cell-num">${escapeHtml(item.num_customers)}</td><td>${escapeHtml(contextParts.join(" · ")) || '<span class="meta-line">—</span>'}</td><td>${objectiveCell}</td>`;
+      const familyCell = showFamily
+        ? `<td class="table-cell-nowrap">${escapeHtml(item.locator?.benchmark_name ?? "")}${problemCount > 1 ? ` <span class="cell-gloss">· ${escapeHtml(item.locator?.problem_type ?? "")}</span>` : ""}</td>`
+        : "";
+      const variantCell = showVariant ? `<td>${escapeHtml(item.locator?.metric_variant ?? "") || '<span class="meta-line">—</span>'}</td>` : "";
+      const placeCell = showPlace ? `<td>${item.place_slug ? escapeHtml(placeLabel(item.place_slug)) : '<span class="meta-line">—</span>'}</td>` : "";
+      const topologyCell = showTopology ? `<td>${codeWithLabel(item.historical_topology_type, TOPOLOGY_LABELS)}</td>` : "";
+      const twTypeCell = showTwType ? `<td>${codeWithLabel(item.historical_tw_type, TW_TYPE_LABELS)}</td>` : "";
+      const baseCells = `<td class="table-cell-mono">${nameCell}</td>${familyCell}${variantCell}<td class="table-cell-num">${escapeHtml(item.num_customers)}</td>${placeCell}${topologyCell}${twTypeCell}${bks.cells(item)}`;
       if (inspector) {
         return `<tr class="inspector-row" tabindex="0" data-inspect-route="${escapeHtml(item.route_path)}" title="${escapeHtml(rowTitle)}">${baseCells}</tr>`;
       }
-      const workbenchLink = supportsWorkbenchInstance(item)
-        ? `<a class="mini-link" href="${routeHref('/workbench/')}?instance=${encodeURIComponent(item.route_path)}">Workbench</a>`
-        : "";
-      return `<tr title="${escapeHtml(rowTitle)}">${baseCells}<td><div class="inline-actions"><a class="mini-link" href="${routeHref(item.route_path)}">Open</a>${workbenchLink}</div></td></tr>`;
+      return `<tr title="${escapeHtml(rowTitle)}">${baseCells}${instanceActionsCell(item)}</tr>`;
     })
     .join("")}</tbody></table></div>`;
 }
@@ -1359,41 +1735,33 @@ function renderInstanceGroups(items, preserveOrder = false, options = {}) {
       || ga.display_name.localeCompare(gb.display_name)
     );
   });
+  const bks = bksColumns(items);
+  const columnCount = 1 + bks.span + (inspector ? 0 : 1);
   const tbodies = orderedKeys.map((key) => {
     const groupItems = groups.get(key).slice().sort((a, b) =>
       variantSortKey(a.locator.metric_variant) - variantSortKey(b.locator.metric_variant)
     );
     const head = groupItems[0];
-    const headerCell = `<td class="group-header-cell" colspan="4"><span class="group-name">${escapeHtml(head.display_name)}</span><span class="meta-line"> · ${escapeHtml(head.place_slug ?? "")} · n=${escapeHtml(head.num_customers)}</span></td>`;
+    const headMeta = [head.place_slug ? placeLabel(head.place_slug) : "", `${head.num_customers} customers`].filter(Boolean).join(" · ");
+    const headerCell = `<td class="group-header-cell" colspan="${columnCount}"><span class="group-name">${escapeHtml(head.display_name)}</span><span class="group-meta">${escapeHtml(headMeta)}</span></td>`;
     const subRows = groupItems.map((item) => {
-      const objectiveBadges = item.objective_availability
-        .map((entry) => {
-          const formatted = formatObjectiveBadge(entry);
-          return bksLinkChip(formatted, entry);
-        })
-        .join("");
-      const objectiveCell = objectiveBadges
-        ? `<div class="bks-link-chip-row">${objectiveBadges}</div>`
-        : '<span class="meta-line">No BKS</span>';
       const rowTitle = `${item.instance_id}\n${item.artifact_vrp_json_path}`;
       const variantLabel = item.locator.metric_variant ?? "";
       const vrpHref = artifactHref(item.artifact_vrp_json_path);
       const variantCell = variantLabel
         ? `<a class="vrp-link" href="${vrpHref}" target="_blank" rel="noopener" title="Open ${escapeHtml(item.display_name)} (${escapeHtml(variantLabel)}) .vrp.json">${escapeHtml(variantLabel)}</a>`
         : "";
-      const baseCells = `<td class="indent" aria-hidden="true">↳</td><td class="table-cell-mono">${variantCell}</td><td>${objectiveCell}</td>`;
+      // The table takes the whole width: variant on the left, routes in the middle, cost on the right.
+      const baseCells = `<td class="table-cell-mono variant-cell">${variantCell}</td>${bks.cells(item)}`;
       if (inspector) {
         return `<tr class="group-sub inspector-row" tabindex="0" data-inspect-route="${escapeHtml(item.route_path)}" title="${escapeHtml(rowTitle)}">${baseCells}</tr>`;
       }
-      const workbenchLink = supportsWorkbenchInstance(item)
-        ? `<a class="mini-link" href="${routeHref('/workbench/')}?instance=${encodeURIComponent(item.route_path)}">Workbench</a>`
-        : "";
-      return `<tr class="group-sub" title="${escapeHtml(rowTitle)}">${baseCells}<td><div class="inline-actions"><a class="mini-link" href="${routeHref(item.route_path)}">Open</a>${workbenchLink}</div></td></tr>`;
+      return `<tr class="group-sub" title="${escapeHtml(rowTitle)}">${baseCells}${instanceActionsCell(item)}</tr>`;
     }).join("");
     return `<tbody class="group"><tr class="group-header">${headerCell}</tr>${subRows}</tbody>`;
   });
   const actionsHeader = inspector ? "" : "<th>Actions</th>";
-  return `<div class="table-wrap"><table class="grouped-instance-table"><thead><tr><th></th><th>Variant</th><th>Objectives</th>${actionsHeader}</tr></thead>${tbodies.join("")}</table></div>`;
+  return `<div class="table-wrap"><table class="instance-table grouped-instance-table"><thead><tr><th class="variant-cell">Variant</th>${bks.header}${actionsHeader}</tr></thead>${tbodies.join("")}</table></div>`;
 }
 
 function renderHome(payload) {
@@ -1560,14 +1928,22 @@ const PUBLIC_CATALOG_OPTION_LABELS = {
   geometry: { road: "Road geometry", straight: "Straight-line" },
 };
 
+function publicCatalogFilterMatches(item, key) {
+  const selected = state.catalogFilters[key];
+  if (!selected) return true;
+  if (key === "size") return sizeRangeMatches(selected, item.num_customers);
+  return publicCatalogValue(item, key) === selected;
+}
+
+// The items a filter chooses among: those the filters before it let through.
+function publicCatalogEligible(items, key) {
+  const earlier = PUBLIC_CATALOG_FILTER_ORDER.slice(0, PUBLIC_CATALOG_FILTER_ORDER.indexOf(key));
+  return items.filter((item) => earlier.every((prior) => publicCatalogFilterMatches(item, prior)));
+}
+
 function publicCatalogOptions(items, key) {
-  const keyIndex = PUBLIC_CATALOG_FILTER_ORDER.indexOf(key);
-  const eligible = items.filter((item) => PUBLIC_CATALOG_FILTER_ORDER.slice(0, keyIndex).every((prior) => {
-    const selected = state.catalogFilters[prior];
-    return !selected || publicCatalogValue(item, prior) === selected;
-  }));
   const counts = new Map();
-  eligible.forEach((item) => {
+  publicCatalogEligible(items, key).forEach((item) => {
     const value = publicCatalogValue(item, key);
     if (value) counts.set(value, (counts.get(value) || 0) + 1);
   });
@@ -1577,12 +1953,24 @@ function publicCatalogOptions(items, key) {
       : String(left.value).localeCompare(String(right.value), undefined, { numeric: true }));
 }
 
-function publicCatalogSelect(key, label, items, manifest) {
-  const options = manifest && (key === "problem" || key === "family")
-    ? catalogScopeOptions(manifest, key)
-    : publicCatalogOptions(items, key);
+// One filter of the result list as the control that suits it (see renderChoiceFilter).
+function publicCatalogControl(key, label, items, manifest) {
+  if (key === "size") {
+    return renderRangeFilter({ key, label: "Customers", values: publicCatalogEligible(items, key).map((item) => item.num_customers), selected: state.catalogFilters.size });
+  }
+  const scoped = manifest && (key === "problem" || key === "family");
+  const options = scoped ? catalogScopeOptions(manifest, key) : publicCatalogOptions(items, key);
   if (!options.some((option) => option.value === state.catalogFilters[key])) state.catalogFilters[key] = "";
-  return `<label class="field"><span>${escapeHtml(label)}</span><select data-public-filter="${key}"><option value="">All</option>${options.map(({ value, count }) => `<option value="${escapeHtml(value)}"${state.catalogFilters[key] === value ? " selected" : ""}>${escapeHtml(PUBLIC_CATALOG_OPTION_LABELS[key]?.[value] || value)} (${count})</option>`).join("")}</select></label>`;
+  const optionLabel = (value) => PUBLIC_CATALOG_OPTION_LABELS[key]?.[value] || (key === "city" ? placeLabel(value) : value);
+  return renderChoiceFilter({
+    key,
+    label,
+    options: options.map(({ value, count }) => ({ value, count, label: optionLabel(value) })),
+    selected: state.catalogFilters[key],
+    selectAttribute: "data-public-filter",
+    // Problem and family say what the list is; the others only appear when they can narrow it.
+    keepWhenSingle: key === "problem" || key === "family",
+  });
 }
 
 function catalogScopeOptions(manifest, key) {
@@ -1715,93 +2103,199 @@ function syncPublicCatalogUrl() {
   window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
 }
 
+// 27 November 2026, from the snapshot's ISO timestamp (read as UTC, the zone it is published in).
+function formatSnapshotDate(isoString) {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return String(isoString ?? "");
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+// What the index shows before any instance row is loaded: the problem classes
+// and, per (problem, family), an instance count. The manifest carries both; an
+// older publication has only the full item list, from which they are counted.
+function catalogOverview(items, manifest) {
+  const familyRoute = (problem, family) => `/benchmarks/${problem.toLowerCase()}/${family.toLowerCase()}/`;
+  let pairs;
+  if (Array.isArray(manifest?.shards)) {
+    pairs = manifest.shards.map((shard) => ({ problem: shard.problem, family: shard.family, count: shard.count, routePath: familyRoute(shard.problem, shard.family) }));
+  } else {
+    const counts = new Map();
+    for (const item of items || []) {
+      const key = `${publicCatalogValue(item, "problem")}␟${publicCatalogValue(item, "family")}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    pairs = Array.from(counts, ([key, count]) => {
+      const [problem, family] = key.split("␟");
+      return { problem, family, count, routePath: familyRoute(problem, family) };
+    });
+  }
+  let problems = manifest?.problems;
+  if (!Array.isArray(problems)) {
+    const names = Array.from(new Set(pairs.map((pair) => pair.problem)))
+      .sort((left, right) => PUBLIC_PROBLEM_ORDER.indexOf(left) - PUBLIC_PROBLEM_ORDER.indexOf(right));
+    problems = names.map((problem) => {
+      const own = (items || []).filter((item) => publicCatalogValue(item, "problem") === problem);
+      return {
+        problem_type: problem,
+        route_path: `/benchmarks/${problem.toLowerCase()}/`,
+        family_count: new Set(own.map((item) => publicCatalogValue(item, "family"))).size,
+        instance_count: own.length,
+        bks_count: own.reduce((total, item) => total + (item.bks_count || 0), 0),
+        supported_objective_functions: [],
+      };
+    });
+  }
+  return {
+    problems,
+    pairs,
+    total: pairs.reduce((sum, pair) => sum + pair.count, 0),
+    familyCount: new Set(pairs.map((pair) => pair.family)).size,
+  };
+}
+
+function renderBenchmarksHeader(overview, snapshot) {
+  const totals = overview.total > 0
+    ? countLine([`${overview.total} instances`, `${overview.familyCount} families`, `${overview.problems.length} problem classes`])
+    : "";
+  const published = snapshot?.published_at
+    ? `<p class="meta-line" title="Snapshot ${escapeHtml(snapshot.snapshot_id || "")}">Snapshot of ${escapeHtml(formatSnapshotDate(snapshot.published_at))}${snapshot.source_commit ? ` · commit ${escapeHtml(String(snapshot.source_commit).slice(0, 7))}` : ""}</p>`
+    : "";
+  return `<header class="record-head"><h1 class="record-title">Benchmarks</h1>${totals}${published}</header>`;
+}
+
+// One job, one control: finding an instance by name. Choosing a problem class
+// is the list below it; narrowing a result list is done on the results.
+function renderCatalogSearchForm(total, inResults) {
+  const secondary = inResults
+    ? '<button type="button" class="mini-link" data-catalog-overview>← Back to the overview</button>'
+    : `<button type="button" class="mini-link" data-browse-all>Browse all ${escapeHtml(total)} instances</button>`;
+  return `<form class="catalog-search" role="search" data-public-search-form><input data-public-search type="search" value="${escapeHtml(state.catalogFilters.search)}" placeholder="Find an instance by name, for example C101 or poryos-lyon" aria-label="Find an instance by name" /><button type="submit" class="button-link">Search</button>${secondary}</form>`;
+}
+
+// How many result rows are on the page. A result list is cut to a page so a
+// browse of 5000 instances stays light, and "Show more" lifts the cut; any new
+// search, filter or sort starts again from one page.
+const CATALOG_RESULT_PAGE = 100;
+let catalogResultLimit = CATALOG_RESULT_PAGE;
+let benchmarksSnapshot = null;
+
+// The benchmarks index in its two states. `landing` is the overview: problem
+// classes and the family matrix. Otherwise it is a result list with its
+// filters. `manifest` is the sharded catalog (rows are fetched on demand);
+// without it `items` is the whole catalog of an older publication.
 function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
+  const overview = catalogOverview(items, manifest);
+  const header = renderBenchmarksHeader(overview, manifest?.snapshot || benchmarksSnapshot);
+  const showLanding = () => {
+    ++catalogRequest;
+    renderPublicCatalogExplorer(manifest ? [] : items, manifest, true);
+  };
+  const showResults = () => {
+    catalogResultLimit = CATALOG_RESULT_PAGE;
+    return manifest ? loadCatalogScope(manifest) : renderPublicCatalogExplorer(items, null, false);
+  };
+  const bindSearch = () => {
+    state.stage.querySelector("[data-public-search-form]").addEventListener("submit", (event) => {
+      event.preventDefault();
+      state.catalogFilters.search = state.stage.querySelector("[data-public-search]").value.trim();
+      syncPublicCatalogUrl();
+      const narrowed = state.catalogFilters.search || PUBLIC_CATALOG_FILTER_ORDER.some((key) => state.catalogFilters[key]);
+      if (narrowed) showResults();
+      else showLanding();
+    });
+  };
+
+  if (landing) {
+    state.stage.innerHTML = `${header}${renderCatalogSearchForm(overview.total, false)}<section class="listing-section"><h2 class="visually-hidden">Problem classes</h2>${renderProblemRows(overview.problems)}</section>${renderFamilyMatrix(overview.pairs, overview.problems)}<section class="catalog-results"></section>`;
+    bindSearch();
+    state.stage.querySelector("[data-browse-all]").addEventListener("click", showResults);
+    setStatus(`Loaded ${overview.problems.length} problem classes`);
+    return;
+  }
+
   const search = state.catalogFilters.search.trim().toLowerCase();
   const filtered = items.filter((item) => {
-    if (!PUBLIC_CATALOG_FILTER_ORDER.every((key) => !state.catalogFilters[key] || publicCatalogValue(item, key) === state.catalogFilters[key])) return false;
+    if (!PUBLIC_CATALOG_FILTER_ORDER.every((key) => publicCatalogFilterMatches(item, key))) return false;
     if (search && !`${item.display_name || ""} ${item.base_instance || ""} ${item.instance_id || ""}`.toLowerCase().includes(search)) return false;
     return true;
   });
-  if (!landing && state.catalogFilters.sort === "cost" && !catalogCostSortAvailable(filtered)) {
+  if (state.catalogFilters.sort === "cost" && !catalogCostSortAvailable(filtered)) {
     state.catalogFilters.sort = "catalog";
     syncPublicCatalogUrl();
   }
   filtered.sort((left, right) => compareCatalogItems(left, right, state.catalogFilters.sort, state.catalogFilters.direction));
-  const shown = filtered.slice(0, 100);
+  const shown = filtered.slice(0, catalogResultLimit);
+  const remaining = filtered.length - shown.length;
   const sortOptions = catalogSortOptions(filtered)
     .map((option) => `<option value="${option.value}"${option.value === state.catalogFilters.sort ? " selected" : ""}${option.disabled ? " disabled" : ""}>${escapeHtml(option.label)}</option>`)
     .join("");
   const descending = state.catalogFilters.direction === "desc";
   const directionLabel = descending ? "Descending" : "Ascending";
-  const detailFilters = landing ? "" : [
-    publicCatalogSelect("metric", "Metric", items),
-    publicCatalogSelect("city", "City", items),
-    publicCatalogSelect("size", "Size", items),
-    publicCatalogSelect("method", "Method", items),
-    publicCatalogSelect("scenario", "TW / traffic", items),
-    publicCatalogSelect("geometry", "Geometry", items),
+  const filters = [
+    publicCatalogControl("problem", "Problem", items, manifest),
+    publicCatalogControl("family", "Family", items, manifest),
+    publicCatalogControl("metric", "Metric", items),
+    publicCatalogControl("city", "City", items),
+    publicCatalogControl("size", "Size", items),
+    publicCatalogControl("method", "Method", items),
+    publicCatalogControl("scenario", "TW / traffic", items),
+    publicCatalogControl("geometry", "Geometry", items),
   ].join("");
+  const countText = `${filtered.length} matching instance${filtered.length === 1 ? "" : "s"}${remaining > 0 ? ` · showing the first ${shown.length}` : ""}`;
   const controls = `<section class="card catalog-filter-card">
-    <h2>Filter instances</h2>
-    <div class="catalog-filter-grid">
-      ${publicCatalogSelect("problem", "Problem", items, manifest)}
-      ${publicCatalogSelect("family", "Family", items, manifest)}
-      ${detailFilters}
-      <label class="field"><span>Search</span><input data-public-search type="search" value="${escapeHtml(state.catalogFilters.search)}" placeholder="Instance or base name" /></label>
-    </div>
+    <h2>Narrow the results</h2>
+    <div class="catalog-filter-grid">${filters}</div>
     <div class="catalog-filter-footer">
-      ${landing ? `<button type="button" class="button-link" data-browse-all>${state.catalogFilters.problem || state.catalogFilters.family ? "Browse matching instances" : "Browse all instances"}</button>
-      ${manifest.example
-        ? `<a class="button-link" href="?${escapeHtml(new URLSearchParams(manifest.example).toString())}">Example: ${escapeHtml(manifest.example.problem)} · ${escapeHtml(manifest.example.family)} · ${escapeHtml(manifest.example.size)} customers</a>` : ""}` : `<p class="meta-line">${filtered.length} matching instances${filtered.length > shown.length ? ` · showing the first ${shown.length}` : ""}</p>
+      <p class="meta-line">${escapeHtml(countText)}</p>
       <div class="catalog-sort-controls">
         <label class="field catalog-sort-field"><span>Sort by</span><select data-public-sort>${sortOptions}</select></label>
         <button type="button" class="sort-direction-button" data-public-sort-direction aria-label="Sort direction: ${directionLabel.toLowerCase()}. Activate for ${descending ? "ascending" : "descending"}." title="${directionLabel}"><span aria-hidden="true">${descending ? "↓" : "↑"}</span></button>
-      </div>`}
+      </div>
     </div>
   </section>`;
-  const problemNames = !manifest && items.length
-    ? Array.from(new Set(items.map((item) => publicCatalogValue(item, "problem"))))
-      .sort((left, right) => PUBLIC_PROBLEM_ORDER.indexOf(left) - PUBLIC_PROBLEM_ORDER.indexOf(right))
-    : [];
-  const problemCards = manifest?.problems ?? problemNames.map((problem) => ({ problem_type: problem, route_path: `/benchmarks/${problem.toLowerCase()}/`, family_count: new Set(items.filter((item) => publicCatalogValue(item, "problem") === problem).map((item) => publicCatalogValue(item, "family"))).size, instance_count: items.filter((item) => publicCatalogValue(item, "problem") === problem).length, bks_count: items.filter((item) => publicCatalogValue(item, "problem") === problem).reduce((total, item) => total + item.bks_count, 0), supported_objective_functions: [] }));
-  state.stage.innerHTML = `${renderProblemCards(problemCards)}${controls}<section class="catalog-results">${landing ? "" : renderInstanceRows(shown)}</section>`;
-  state.stage.querySelectorAll("[data-public-filter]").forEach((select) => select.addEventListener("change", () => {
-    const key = select.dataset.publicFilter;
-    state.catalogFilters[key] = select.value;
+  const more = remaining > 0
+    ? `<div class="catalog-more"><button type="button" class="button-link" data-show-more>Show ${Math.min(CATALOG_RESULT_PAGE, remaining)} more</button><span class="meta-line">${remaining} not shown</span></div>`
+    : "";
+  state.stage.innerHTML = `${header}${renderCatalogSearchForm(overview.total, true)}${controls}<section class="catalog-results">${filtered.length === 0 ? '<div class="empty-state">No instance matches this search and these filters.</div>' : `${renderTableCaption(filtered)}${renderInstanceRows(shown, { scope: filtered })}${more}`}</section>`;
+  bindSearch();
+  state.stage.querySelector("[data-catalog-overview]").addEventListener("click", () => {
+    PUBLIC_CATALOG_FILTER_ORDER.forEach((key) => { state.catalogFilters[key] = ""; });
+    state.catalogFilters.search = "";
+    state.catalogFilters.sort = "catalog";
+    state.catalogFilters.direction = "asc";
+    syncPublicCatalogUrl();
+    showLanding();
+  });
+  bindFilterControls(state.stage, "data-public-filter", (key, value, focusSelector) => {
+    state.catalogFilters[key] = value;
     const keyIndex = PUBLIC_CATALOG_FILTER_ORDER.indexOf(key);
     PUBLIC_CATALOG_FILTER_ORDER.slice(keyIndex + 1).forEach((later) => { state.catalogFilters[later] = ""; });
+    catalogResultLimit = CATALOG_RESULT_PAGE;
     syncPublicCatalogUrl();
-    if (manifest && key === "problem" && !state.catalogFilters.search) {
-      ++catalogRequest;
-      renderPublicCatalogExplorer([], manifest, true);
-    } else if (manifest && (key === "problem" || key === "family")) {
+    // Problem and family decide which rows are fetched; the other filters work on rows already here.
+    if (manifest && (key === "problem" || key === "family")) {
       loadCatalogScope(manifest);
-    } else {
-      renderPublicCatalogExplorer(items, manifest);
+      return;
     }
-  }));
-  state.stage.querySelector("[data-public-search]").addEventListener("change", (event) => {
-    state.catalogFilters.search = event.target.value;
-    syncPublicCatalogUrl();
-    if (manifest && !state.catalogFilters.search && !PUBLIC_CATALOG_FILTER_ORDER.some(key => state.catalogFilters[key])) {
-      ++catalogRequest;
-      renderPublicCatalogExplorer([], manifest, true);
-    } else if (manifest) {
-      loadCatalogScope(manifest);
-    } else {
-      renderPublicCatalogExplorer(items);
-    }
+    renderPublicCatalogExplorer(items, manifest);
+    state.stage.querySelector(focusSelector)?.focus({ preventScroll: true });
   });
-  if (landing) {
-    state.stage.querySelector("[data-browse-all]").addEventListener("click", () => loadCatalogScope(manifest));
-    setStatus(`Browse ${manifest.shards.reduce((count, shard) => count + shard.count, 0)} instances`);
-    return;
-  }
-  state.stage.querySelector("[data-public-sort]").addEventListener("change", (event) => { state.catalogFilters.sort = event.target.value; syncPublicCatalogUrl(); renderPublicCatalogExplorer(items, manifest); });
-  state.stage.querySelector("[data-public-sort-direction]").addEventListener("click", () => {
-    state.catalogFilters.direction = state.catalogFilters.direction === "asc" ? "desc" : "asc";
+  const resort = () => {
+    catalogResultLimit = CATALOG_RESULT_PAGE;
     syncPublicCatalogUrl();
     renderPublicCatalogExplorer(items, manifest);
+  };
+  state.stage.querySelector("[data-public-sort]").addEventListener("change", (event) => { state.catalogFilters.sort = event.target.value; resort(); });
+  state.stage.querySelector("[data-public-sort-direction]").addEventListener("click", () => {
+    state.catalogFilters.direction = state.catalogFilters.direction === "asc" ? "desc" : "asc";
+    resort();
+  });
+  state.stage.querySelector("[data-show-more]")?.addEventListener("click", () => {
+    const firstNew = shown.length;
+    catalogResultLimit += CATALOG_RESULT_PAGE;
+    renderPublicCatalogExplorer(items, manifest);
+    // Keyboard and screen-reader users continue from the first added row, not from the top of the page.
+    state.stage.querySelectorAll(".catalog-results tbody tr")[firstNew]?.querySelector("a")?.focus({ preventScroll: true });
   });
   syncPublicCatalogUrl();
   setStatus(`Loaded ${filtered.length} matching instances`);
@@ -1809,43 +2303,29 @@ function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
 
 function renderBenchmarksIndex(payload) {
   const breadcrumbs = payload.breadcrumbs || [{ label: "benchmarks", route_path: "/benchmarks/" }];
-  setPage("Benchmarks", "Choose a problem class first, then narrow to a benchmark family or generated variant.", breadcrumbs, "catalog");
-  state.aside.innerHTML = [
-    renderCard(
-      "Browse Benchmarks",
-      `<p>This static publication separates the problem classes (CVRP, VRPTW, and the time-dependent TDVRPTW/TDVRP) at the top level, then preserves family and variant structure inside each class.</p>${renderStatGrid([
-        ["Snapshot", payload.snapshot.snapshot_id],
-        ["Published", payload.snapshot.published_at],
-        ["Commit", payload.snapshot.source_commit],
-      ])}`,
-    ),
-  ].join("");
+  // One column: the overview and the result table both want the width a sidebar took.
+  setPage("Benchmarks", "Choose a problem class first, then narrow to a benchmark family or generated variant.", breadcrumbs, "listing");
+  state.aside.innerHTML = "";
+  benchmarksSnapshot = payload.snapshot || null;
+  catalogResultLimit = CATALOG_RESULT_PAGE;
+  const narrowed = PUBLIC_CATALOG_FILTER_ORDER.some((key) => state.catalogFilters[key]) || state.catalogFilters.search ||
+    state.catalogFilters.sort !== "catalog" || state.catalogFilters.direction !== "asc";
   if (Array.isArray(payload.shards)) {
     renderPublicCatalogExplorer([], payload, true);
-    if (PUBLIC_CATALOG_FILTER_ORDER.some(key => state.catalogFilters[key]) || state.catalogFilters.search ||
-        state.catalogFilters.sort !== "catalog" || state.catalogFilters.direction !== "asc") {
-      return loadCatalogScope(payload);
-    }
+    if (narrowed) return loadCatalogScope(payload);
   } else if (Array.isArray(payload.items) && payload.items.length > 0) {
-    renderPublicCatalogExplorer(payload.items);
+    renderPublicCatalogExplorer(payload.items, null, !narrowed);
   } else {
-    state.stage.innerHTML = renderProblemCards(payload.problems);
+    state.stage.innerHTML = `${renderBenchmarksHeader({ total: 0, familyCount: 0, problems: payload.problems }, payload.snapshot)}<section class="listing-section"><h2 class="visually-hidden">Problem classes</h2>${renderProblemRows(payload.problems)}</section>`;
     setStatus(`Loaded ${payload.problems.length} problem classes`);
   }
 }
 
 function renderProblemIndex(payload) {
-  setPage(payload.title, `Browse benchmark families available under ${payload.problem_type}.`, payload.breadcrumbs, "catalog");
-  state.aside.innerHTML = renderCard(
-    "Problem Summary",
-    `${renderStatGrid([
-      ["Instances", payload.summary.instance_count],
-      ["BKS", payload.summary.bks_count],
-      ["Size buckets", payload.summary.size_bucket_count],
-      ["Places", payload.summary.place_count],
-    ])}<div class="badge-row">${payload.summary.supported_objective_functions.map((objective) => badge(objective)).join("")}</div>`,
-  );
-  state.stage.innerHTML = renderFamilyCards(payload.families);
+  // No sidebar here: its four totals fit in the heading, and the list needs the width.
+  setPage(payload.title, `Browse benchmark families available under ${payload.problem_type}.`, payload.breadcrumbs, "listing");
+  state.aside.innerHTML = "";
+  state.stage.innerHTML = `${renderProblemHeader(payload)}${renderFamilyRows(payload.families)}`;
   setStatus(`Loaded ${payload.families.length} families`);
 }
 
@@ -1877,7 +2357,7 @@ function renderInspectorPaneShell(item) {
     <div class="inspector-kicker">Inspector</div>
     <div class="inspector-title-row"><span class="inspector-name">${escapeHtml(item.display_name)}</span>${problemChip}${inspectorStatusChip(item)}</div>
     <div class="inspector-preview" data-inspector-preview><div class="inspector-preview-skeleton" aria-hidden="true"></div></div>
-    <div data-inspector-details><div class="meta-line">Loading instance details…</div></div>
+    <div class="inspector-details" data-inspector-details><div class="meta-line">Loading instance details…</div></div>
     <div class="inspector-actions">
       <a class="button-link primary" href="${routeHref(item.route_path)}">Open full record →</a>
       ${workbenchAction}
@@ -1893,26 +2373,26 @@ function renderInspectorDetails(item, payload, preview, rawInstance = null) {
         .map((candidate) => `<button type="button" class="bks-chip${entry && candidate.objective_function === entry.objective_function ? " active" : ""}" data-inspector-objective="${escapeHtml(candidate.objective_function)}">${escapeHtml(candidate.objective_function)}</button>`)
         .join("")}</div>`
     : "";
-  const stats = [
-    [entry ? `BKS · ${entry.objective_function}` : "BKS", entry ? { html: `<strong class="inspector-cost">${escapeHtml(displayedCost(entry, { compactCost: true }))}</strong>` } : "none"],
-    ["Routes", entry?.num_routes ?? "n/a"],
-    ["Customers", summary.num_customers ?? item.num_customers],
-    ["Capacity", summary.vehicle_capacity ?? "n/a"],
-  ];
-  const statCells = stats
-    .map(([label, value]) => `<div><span>${escapeHtml(label)}</span>${typeof value === "object" && value?.html ? value.html : `<strong>${escapeHtml(value)}</strong>`}</div>`)
-    .join("");
+  // One list, label then value, the same shape as every other fact list on the
+  // site. The cost leads and is the only emphasised value.
+  const facts = [];
+  if (entry) {
+    facts.push(["BKS cost", { html: `<strong class="inspector-cost">${escapeHtml(displayedCost(entry, { compactCost: true }))}</strong>` }]);
+    // With several BKS the chips above already name the selected objective.
+    if (entries.length <= 1) facts.push(["Objective", entry.objective_function]);
+    facts.push(["Routes", routesStatValue(entry) || "n/a"]);
+  } else {
+    facts.push(["BKS", "None published"]);
+  }
+  facts.push(["Customers", summary.num_customers ?? item.num_customers]);
+  facts.push(["Capacity", summary.vehicle_capacity ?? "n/a"]);
   // Compact by design: the claim chip in the title row is enough here. The
   // full claim detail (target, solver, campaign) lives on the record page's
   // BKS card. Only the short attribution rows stay.
-  const provenance = [];
-  if (entry?.method) provenance.push(["Method", entry.method]);
-  if (entry?.authors) provenance.push(["Authors", entry.authors]);
+  if (entry?.method) facts.push(["Method", entry.method]);
+  if (entry?.authors) facts.push(["Authors", entry.authors]);
   const claim = claimInfo(entry);
-  if (claim?.warning) provenance.push(["⚠ Profile warning", claim.warning]);
-  const provenanceGrid = provenance.length
-    ? `<div class="inspector-prov">${provenance.map(([key, value]) => `<span>${escapeHtml(key)}</span><span>${escapeHtml(value)}</span>`).join("")}</div>`
-    : "";
+  if (claim?.warning) facts.push(["Profile warning", { html: `<span class="claim-warning">⚠ ${escapeHtml(claim.warning)}</span>` }]);
   const downloads = [
     `<a class="download-chip" href="${artifactHref(item.artifact_vrp_json_path)}" target="_blank" rel="noopener">.vrp.json ↓</a>`,
     renderVrpExportChips(rawInstance, {
@@ -1923,7 +2403,7 @@ function renderInspectorDetails(item, payload, preview, rawInstance = null) {
     }),
     entry?.artifact_path ? `<a class="download-chip" href="${artifactHref(entry.artifact_path)}" target="_blank" rel="noopener">.bks.${escapeHtml(entry.objective_function)}.json ↓</a>` : "",
   ].join("");
-  return `${objectiveChips}<div class="inspector-stats">${statCells}</div>${provenanceGrid}<div class="inline-actions">${downloads}</div>`;
+  return `${objectiveChips}${renderStatGrid(facts)}<div class="inspector-downloads"><h3>Downloads</h3><div class="inline-actions">${downloads}</div></div>`;
 }
 
 async function hydrateInspectorPane(item, preferredObjective = null) {
@@ -2028,27 +2508,131 @@ function attachInspectorRows(itemsByRoute) {
   });
 }
 
+// The rows of a summary card, kept to what distinguishes the family. A count of
+// zero is left out (a classic benchmark has no places), and "all with a BKS"
+// is said only when it was checked on the instances themselves.
+function catalogSummaryRows(summary, items = []) {
+  const everySolved = items.length > 0 && items.every((item) => item.bks_count > 0);
+  const rows = [["Instances", everySolved ? `${summary.instance_count} · all with a BKS` : summary.instance_count]];
+  if (!everySolved) rows.push(["BKS", summary.bks_count]);
+  const counts = items.map((item) => item.num_customers).filter(Number.isFinite);
+  const sizeGroups = summary.size_bucket_count > 1 ? `${summary.size_bucket_count} size groups` : "";
+  if (counts.length > 0) {
+    const low = minOf(counts);
+    const high = maxOf(counts);
+    rows.push(["Customers", [low === high ? String(low) : `${low} to ${high}`, sizeGroups].filter(Boolean).join(" · ")]);
+  } else if (summary.size_bucket_count > 0) {
+    rows.push(["Size groups", summary.size_bucket_count]);
+  }
+  if (summary.place_count > 0) rows.push(["Places", summary.place_count]);
+  return rows;
+}
+
+// Whether the description is shown whole. It takes the height the column has
+// left, so this changes with the window; the toggle exists only while some of
+// the text is out of sight, or to fold it back.
+function updateDescriptionCut() {
+  const box = state.aside.querySelector("[data-clamp]");
+  const toggle = state.aside.querySelector("[data-clamp-toggle]");
+  if (!box || !toggle) return;
+  const cut = !state.descriptionExpanded && box.scrollHeight > box.clientHeight + 2;
+  box.classList.toggle("cut", cut);
+  toggle.hidden = !(cut || state.descriptionExpanded);
+}
+
+// The left column of a family page stays on screen while the table scrolls, and
+// is given exactly the height the window has for it: from its own top edge
+// (below the header until the page scrolls, then 16px) to 16px above the bottom.
+// The description flexes inside that height; the filters never leave the screen.
+function fitAsideToWindow() {
+  const aside = state.aside;
+  if (!aside || !aside.classList.contains("aside-fit")) return;
+  const top = Math.max(16, aside.getBoundingClientRect().top);
+  // At the end of a short listing the page stops before the window does: the
+  // column then ends with its own grid area, not with the window.
+  const layoutBox = state.layout.getBoundingClientRect();
+  const areaBottom = layoutBox.bottom - (parseFloat(getComputedStyle(state.layout).paddingBottom) || 0);
+  const bottom = Math.min(window.innerHeight - 16, areaBottom);
+  aside.style.setProperty("--aside-max", `${Math.max(280, bottom - top)}px`);
+  updateDescriptionCut();
+}
+
+// On a family page the instance table spans the centre column, names on the
+// left and costs against the right edge. When the columns left of the route
+// count fit in the left half, the table puts that count on its centre line
+// (the grouped table of a metric family always does). When they do not, the
+// columns keep their natural widths: a centred count is not worth wrapping names.
+function centreRoutesColumn() {
+  const table = state.stage?.querySelector(".instance-table.cost-last");
+  const routes = table?.tHead?.rows[0]?.querySelector(".table-cell-routes");
+  if (!table || !routes) return;
+  table.classList.remove("routes-centred");
+  // Natural widths: the columns as wide as their content, measured once.
+  table.style.width = "max-content";
+  const before = routes.getBoundingClientRect().left - table.getBoundingClientRect().left;
+  const own = routes.getBoundingClientRect().width;
+  table.style.width = "";
+  const available = table.parentElement.clientWidth;
+  // .routes-centred gives the route column the middle tenth and the cost the right 45%.
+  table.classList.toggle("routes-centred", before <= available * 0.45 && own <= available * 0.1);
+}
+
+// Scrolling moves the column's top edge, so its height is refitted; only a resize
+// can change the table's width, so only a resize measures the table again (that
+// forces two layouts of a table of several hundred rows).
+let asideFitQueued = false;
+let tableFitWanted = false;
+function queueAsideFit(event) {
+  if (event?.type === "resize") tableFitWanted = true;
+  if (asideFitQueued) return;
+  asideFitQueued = true;
+  window.requestAnimationFrame(() => {
+    asideFitQueued = false;
+    fitAsideToWindow();
+    if (tableFitWanted) {
+      tableFitWanted = false;
+      centreRoutesColumn();
+    }
+  });
+}
+window.addEventListener("scroll", queueAsideFit, { passive: true });
+window.addEventListener("resize", queueAsideFit);
+
+// The filters re-render the whole aside, so whether the description is open is
+// kept in state.
+function setupDescriptionClamp() {
+  const box = state.aside.querySelector("[data-clamp]");
+  const toggle = state.aside.querySelector("[data-clamp-toggle]");
+  if (!box || !toggle) return;
+  toggle.addEventListener("click", () => {
+    state.descriptionExpanded = !state.descriptionExpanded;
+    box.classList.toggle("expanded", state.descriptionExpanded);
+    toggle.textContent = state.descriptionExpanded ? "Show less" : "Show more";
+    toggle.setAttribute("aria-expanded", state.descriptionExpanded ? "true" : "false");
+    updateDescriptionCut();
+  });
+}
+
 function renderCatalogIndex(payload) {
   setPage(payload.title, payload.description || `Static listing for ${payload.benchmark_name}.`, payload.breadcrumbs, "catalog");
+  migrateSizeBucketFilter(payload);
   const filteredItems = filteredCollectionItems(payload);
+  // The description is what tells one family from another, so it sits above
+  // the filters, cut to a few lines until asked for.
+  // It is the one card of the column that gives way: it takes the height the
+  // others leave, and shows whole when the window is tall enough.
   const descriptionCard = payload.context_route_path
-    ? renderCard(
-        "Description",
-        `${renderMarkdownBlocks(payload.context_summary || "")}<div class="inline-actions" style="margin-top:0.8rem"><a class="button-link" href="${routeHref(payload.context_route_path)}">Description</a></div>`,
-      )
+    ? `<section class="card description-card"><h2>Description</h2><div class="clamped-prose${state.descriptionExpanded ? " expanded" : ""}" data-clamp>${renderMarkdownBlocks(payload.context_summary || "")}</div><div class="inline-actions"><button type="button" class="mini-link" data-clamp-toggle aria-expanded="${state.descriptionExpanded ? "true" : "false"}" hidden>${state.descriptionExpanded ? "Show less" : "Show more"}</button><a class="mini-link" href="${routeHref(payload.context_route_path)}">Full description →</a></div></section>`
     : "";
+  const asideScroll = state.aside.scrollTop;
+  state.aside.classList.add("aside-fit");
   state.aside.innerHTML = [
     renderCard(
       "Catalog Summary",
-      `${renderStatGrid([
-        ["Instances", payload.summary.instance_count],
-        ["BKS", payload.summary.bks_count],
-        ["Size buckets", payload.summary.size_bucket_count],
-        ["Places", payload.summary.place_count],
-      ])}<div class="badge-row">${payload.summary.supported_objective_functions.map((objective) => badge(objective)).join("")}</div>`,
+      `<div class="card-title">${escapeHtml(payload.title || payload.benchmark_name || "")}</div>${renderStatGrid(catalogSummaryRows(payload.summary, payload.items))}<div class="badge-row">${payload.summary.supported_objective_functions.map((objective) => badge(objective)).join("")}</div>`,
     ),
-    renderCollectionFilterCard(payload, filteredItems.length),
     descriptionCard,
+    renderCollectionFilterCard(payload, filteredItems.length),
     renderSubrouteList("Variants", payload.variant_routes),
     renderSubrouteList("Subsets", payload.subset_routes),
     renderSubrouteList("Places", payload.place_routes),
@@ -2059,21 +2643,23 @@ function renderCatalogIndex(payload) {
   const tableHtml = groupsByMetricVariant
     ? renderInstanceGroups(filteredItems, true, { inspector: true })
     : renderInstanceRows(filteredItems, { inspector: true });
-  const tableHint = filteredItems.length
-    ? `<div class="meta-line inspector-hint">Click a row to inspect · ⏎ opens the full record</div>`
-    : "";
-  state.stage.innerHTML = `<div class="catalog-with-inspector"><div class="catalog-table-col">${tableHtml}${tableHint}</div><aside class="inspector-pane" data-inspector-pane></aside></div>`;
+  state.stage.innerHTML = `<div class="catalog-with-inspector"><div class="catalog-table-col">${renderTableCaption(filteredItems, { inspector: true })}${tableHtml}</div><aside class="inspector-pane" data-inspector-pane></aside></div>`;
+  setupDescriptionClamp();
+  fitAsideToWindow();
+  centreRoutesColumn();
+  state.aside.scrollTop = asideScroll;
   const itemsByRoute = new Map(filteredItems.map((item) => [item.route_path, item]));
   attachInspectorRows(itemsByRoute);
   const initialRoute = itemsByRoute.has(inspectorRoute) ? inspectorRoute : (filteredItems[0]?.route_path ?? null);
   selectInspectorRow(initialRoute, itemsByRoute);
   const sortSelect = state.aside.querySelector("[data-collection-sort]");
   if (sortSelect) sortSelect.value = state.collectionFilters.sort;
-  state.aside.querySelectorAll("[data-collection-filter]").forEach((select) => select.addEventListener("change", () => {
-    state.collectionFilters[select.dataset.collectionFilter] = select.value;
+  bindFilterControls(state.aside, "data-collection-filter", (key, value, focusSelector) => {
+    state.collectionFilters[key] = value;
     syncCollectionFilterUrl();
     renderCatalogIndex(payload);
-  }));
+    state.aside.querySelector(focusSelector)?.focus({ preventScroll: true });
+  });
   state.aside.querySelector("[data-collection-search]")?.addEventListener("change", (event) => {
     state.collectionFilters.search = event.target.value;
     syncCollectionFilterUrl();
@@ -2523,11 +3109,11 @@ function starPoints(centerX, centerY, outerRadius, innerRatio = 0.42, spikes = 5
 // Endpoints are always kept, so a route still starts and ends where it should.
 const PREVIEW_MIN_POINT_SPACING_PX = 0.5;
 
-function thinProjectedPath(projected) {
+function thinProjectedPath(projected, spacing = PREVIEW_MIN_POINT_SPACING_PX) {
   if (projected.length <= 2) {
     return projected;
   }
-  const minimumSquared = PREVIEW_MIN_POINT_SPACING_PX * PREVIEW_MIN_POINT_SPACING_PX;
+  const minimumSquared = spacing * spacing;
   const kept = [projected[0]];
   let last = projected[0];
   for (let index = 1; index < projected.length - 1; index += 1) {
@@ -2543,9 +3129,17 @@ function thinProjectedPath(projected) {
   return kept;
 }
 
+// A zoomable drawing needs finer paths than a thumbnail: half a pixel at full
+// view is four pixels at 8x. The record page asks for 4x the detail, unless the
+// solution is so large (millions of road points) that the page would not finish.
+const VIEWER_DETAIL_POINT_LIMIT = 250000;
+
 function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
   const width = 860;
   const height = 520;
+  // The record page's drawing is interactive (zoom, hover, click); the home and
+  // inspector thumbnails are plain pictures with native tooltips.
+  const interactive = options.interactive === true;
   const previewGeometry = resolvePreviewGeometry(instanceData, bksData, selectedEntry, options);
   // One list per route rather than one concatenated array: flattening here built
   // a throwaway array of every geometry point in the solution -- 2.2 million of
@@ -2565,15 +3159,24 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
     // keep the plain dot; the instance solution view opts into the star.
     depotStar: options.displayOptions?.depotStar ?? false,
   };
-  const polylineFor = (points, color, opacity) => {
+  let pointCount = 0;
+  if (interactive) {
+    for (const routeLine of previewGeometry.routeLines) pointCount += routeLine.coordinates?.length || 0;
+  }
+  const spacing = interactive && pointCount <= VIEWER_DETAIL_POINT_LIMIT ? PREVIEW_MIN_POINT_SPACING_PX / 4 : PREVIEW_MIN_POINT_SPACING_PX;
+  // On the interactive drawing a stroke keeps its width on screen whatever the zoom.
+  const steady = interactive ? ' vector-effect="non-scaling-stroke"' : "";
+  const pointsFor = (points) => {
     const projected = projectCoordinates(points || [], width, height, projectionBounds).filter(Boolean);
-    if (projected.length < 2) {
+    return projected.length < 2 ? "" : thinProjectedPath(projected, spacing).map((point) => `${point.x},${point.y}`).join(" ");
+  };
+  const polylineFor = (points, color, opacity) => {
+    const path = pointsFor(points);
+    if (!path) {
       return "";
     }
     const opacityAttr = opacity < 1 ? ` stroke-opacity="${opacity.toFixed(3)}"` : "";
-    return `<polyline fill="none" style="stroke:${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"${opacityAttr} points="${thinProjectedPath(projected)
-      .map((point) => `${point.x},${point.y}`)
-      .join(" ")}" />`;
+    return `<polyline fill="none" style="stroke:${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"${steady}${opacityAttr} points="${path}" />`;
   };
   const routePaths = previewGeometry.routeLines
     .map((routeLine) => {
@@ -2598,7 +3201,8 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
         return "";
       }
       const routeTitle = `Route ID ${routeLine.routeIndex + 1} · ${routeLine.stopCount} customer${routeLine.stopCount === 1 ? "" : "s"} · ${String(routeLine.source).replaceAll("_", " ")}`;
-      return `<g class="route-line"><title>${escapeHtml(routeTitle)}</title>${body}</g>`;
+      // The interactive drawing describes arcs and nodes itself; a native tooltip would sit on top of its own.
+      return `<g class="route-line">${interactive ? "" : `<title>${escapeHtml(routeTitle)}</title>`}${body}</g>`;
     })
     .join("");
   const nodes = projectedNodes
@@ -2608,6 +3212,7 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
       }
       const isDepot = index === previewGeometry.depotIndex;
       const routeIndex = previewGeometry.routeMembership.get(index);
+      // A customer of a hidden route stays on the drawing, so the instance is always whole.
       const nodeTitle = isDepot
         ? `Depot · ${previewGeometry.routeLines.length} route${previewGeometry.routeLines.length === 1 ? "" : "s"}`
         : routeIndex === undefined
@@ -2616,39 +3221,58 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
       const shape = isDepot && display.depotStar
         ? `<polygon points="${starPoints(point.x, point.y, 10)}" style="fill:var(--cor);stroke:var(--svg)" stroke-width="1.4" stroke-linejoin="round" />`
         : `<circle cx="${point.x}" cy="${point.y}" r="${isDepot ? 6 : 4}" style="fill:${isDepot ? 'var(--cor)' : 'var(--ptc)'}" opacity="${isDepot ? 1 : 0.8}" />`;
-      return `<g class="viewer-node"><title>${escapeHtml(nodeTitle)}</title>${shape}</g>`;
+      return interactive
+        ? `<g class="viewer-node${isDepot ? " viewer-depot" : ""}" data-node="${index}" data-cx="${point.x}" data-cy="${point.y}">${shape}</g>`
+        : `<g class="viewer-node"><title>${escapeHtml(nodeTitle)}</title>${shape}</g>`;
     })
     .join("");
+  // One invisible, wide stroke per arc of every visible route: what the pointer
+  // actually hits. It follows the drawn leg, road geometry included, and says
+  // which leg of which route it is.
   let arcHitTargets = "";
-  if (options.interactiveArcs) {
+  if (interactive) {
     arcHitTargets = previewGeometry.routeLines
-      .filter((routeLine) => routeLine.source === "straight_line" && !display.hiddenRoutes.has(routeLine.routeIndex))
+      .filter((routeLine) => !display.hiddenRoutes.has(routeLine.routeIndex))
       .map((routeLine) => {
-        const projectedRoute = projectCoordinates(routeLine.coordinates, width, height, projectionBounds);
-        const segments = [];
-        for (let k = 0; k + 1 < routeLine.sequence.length; k += 1) {
-          const a = projectedRoute[k];
-          const b = projectedRoute[k + 1];
-          if (!a || !b) continue;
-          segments.push(
-            `<line class="arc-hit" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="transparent" stroke-width="14" stroke-linecap="round" data-arc-from="${routeLine.sequence[k]}" data-arc-to="${routeLine.sequence[k + 1]}" data-arc-route="${routeLine.routeIndex}"><title>Arc ${routeLine.sequence[k]} → ${routeLine.sequence[k + 1]} · click to plot its travel-time functions</title></line>`,
-          );
+        const legs = routeLine.sequence.length - 1;
+        if (!Array.isArray(routeLine.segments) || routeLine.segments.length !== legs) return "";
+        const parts = [];
+        for (let leg = 0; leg < legs; leg += 1) {
+          const depotLeg = leg === 0 || leg === legs - 1;
+          if (depotLeg && display.depotLegMode === "hidden" && legs >= 2) continue;
+          const path = pointsFor(routeLine.segments[leg]);
+          if (!path) continue;
+          parts.push(`<polyline class="arc-hit" fill="none" stroke="transparent" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"${steady} points="${path}" data-arc-from="${routeLine.sequence[leg]}" data-arc-to="${routeLine.sequence[leg + 1]}" data-arc-route="${routeLine.routeIndex}" data-arc-leg="${leg}" />`);
         }
-        return segments.join("");
+        return parts.join("");
       })
       .join("");
   }
   const geometryCaption = previewGeometry.hasCachedRoadRoutes
     ? `Cached-road preview from sidecar geometry (${String(options.metricVariant || "road").toLowerCase()})`
     : "Straight-line preview from canonical coordinates";
+  if (!interactive) {
+    return `
+    <div class="viewer-toolbar">
+      <div>${badgeHtml(previewGeometry.geometryNoteHtml, true)}</div>
+      <div class="meta-line">${escapeHtml(geometryCaption)}</div>
+    </div>
+    <div class="viewer-frame">
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Routing preview">${routePaths}${nodes}</svg>
+    </div>`;
+  }
+  // Arcs under the nodes: where a node sits on its arcs, the node is what is pointed at.
   return `
     <div class="viewer-toolbar">
       <div>${badgeHtml(previewGeometry.geometryNoteHtml, true)}</div>
-      <div class="meta-line">${escapeHtml(geometryCaption)}${options.interactiveArcs ? " · click an arc to plot its ATF/TTF" : ""}</div>
+      <div class="viewer-toolbar-side"><span class="meta-line">${escapeHtml(geometryCaption)}${options.interactiveArcs ? " · click an arc to plot its ATF/TTF" : ""}</span><button type="button" class="mini-link" data-download-svg>Download SVG</button></div>
     </div>
-    <div class="viewer-frame">
-      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Routing preview">${routePaths}${nodes}${arcHitTargets}</svg>
-    </div>`;
+    <div class="viewer-frame viewer-interactive" data-viewer>
+      <svg viewBox="0 0 ${width} ${height}" role="img" tabindex="0" aria-label="Routes of the displayed solution. Drag to move the view; plus, minus and zero zoom in, out and back to the whole drawing.">${routePaths}${arcHitTargets}${nodes}</svg>
+      <div class="viewer-controls" role="group" aria-label="Zoom"><button type="button" data-view-zoom="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-view-zoom="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-view-zoom="reset" aria-label="Show the whole drawing" title="Show the whole drawing">Fit</button></div>
+      <div class="viewer-tooltip" data-viewer-tooltip hidden></div>
+    </div>
+    <section class="mini-card viewer-details" data-viewer-details aria-live="polite"></section>`;
 }
 
 function renderDisplayOptionsCard(bksData, displayOptions) {
@@ -2735,7 +3359,6 @@ function renderWorkbenchModeCard(instanceRoute) {
 function renderWorkbenchVisualizeSourceCard(instanceRoute) {
   const sourceTargets = [
     { label: "benchmark", path: "/workbench/", active: state.workbenchMode !== "upload" },
-    { label: "upload", path: "/workbench/upload/", active: state.workbenchMode === "upload" },
   ];
   return renderCard(
     "Visualize Source",
@@ -3043,6 +3666,645 @@ function renderTdScheduleSection(selectedEntry, instanceData, selectedRouteIndex
     </section>`;
 }
 
+// ── Instance record: the interactive solution view ─────────────────────────
+//
+// The record page draws the best-known solution in an 860x520 SVG. This block
+// makes that drawing something to work with: the view zooms and pans, a node or
+// an arc says what it is on hover and keeps its details on click, an instance
+// with time windows gets a Gantt chart of its routes, and both drawings can be
+// saved as standalone SVG files.
+
+const VIEWER_WIDTH = 860;
+const VIEWER_HEIGHT = 520;
+const VIEWER_MAX_ZOOM = 16;
+
+// The part of the drawing on screen, as an SVG viewBox. It keeps the drawing's
+// aspect ratio and never leaves the drawing.
+function clampViewerView(view) {
+  const w = Math.min(VIEWER_WIDTH, Math.max(VIEWER_WIDTH / VIEWER_MAX_ZOOM, view.w));
+  const h = (w * VIEWER_HEIGHT) / VIEWER_WIDTH;
+  return {
+    x: Math.min(VIEWER_WIDTH - w, Math.max(0, view.x)),
+    y: Math.min(VIEWER_HEIGHT - h, Math.max(0, view.y)),
+    w,
+    h,
+  };
+}
+
+// Zoom by `factor` (above 1 zooms in) so that the drawing point (cx, cy) stays
+// where it is on screen: the point under the cursor, or the centre for a button.
+function zoomViewerView(view, factor, cx, cy) {
+  const w = Math.min(VIEWER_WIDTH, Math.max(VIEWER_WIDTH / VIEWER_MAX_ZOOM, view.w / factor));
+  const ratio = w / view.w;
+  return clampViewerView({ x: cx - (cx - view.x) * ratio, y: cy - (cy - view.y) * ratio, w });
+}
+
+// A number as it is read in a tooltip or on an axis: integers whole, the rest
+// rounded to a few decimals. The exact values stay in the BKS card and the files.
+function formatViewerNumber(value, digits = 2) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "n/a";
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(digits)));
+}
+
+// Demand along a route: the vehicle leaves the depot carrying the whole demand
+// of its route, and `afterStop[k]` is what is still on board once stop k is served.
+function routeLoadProfile(route, demands) {
+  const served = route.map((node) => Number(demands?.[Number(node)]) || 0);
+  const total = served.reduce((sum, demand) => sum + demand, 0);
+  let remaining = total;
+  return { total, afterStop: served.map((demand) => (remaining -= demand)) };
+}
+
+// Per-stop times of every route, in one shape whatever published them:
+// [{ departure, returnArrival, stops: [{ node, arrival, start, departure }] }].
+function scheduleFromTdSchedules(tdSchedules) {
+  if (!Array.isArray(tdSchedules) || tdSchedules.length === 0) return null;
+  return tdSchedules.map((route) => (route && Array.isArray(route.stops)
+    ? {
+      departure: route.departure_time,
+      returnArrival: route.return_arrival,
+      stops: route.stops.map((stop) => ({
+        node: Number(stop.node),
+        arrival: stop.arrival,
+        start: stop.service_start ?? stop.arrival + (stop.wait || 0),
+        departure: stop.departure,
+      })),
+    }
+    : null));
+}
+
+function scheduleFromTimeline(timeline) {
+  if (!Array.isArray(timeline?.routes)) return null;
+  return timeline.routes.map((route) => ({
+    departure: route.departure,
+    returnArrival: route.return_arrival,
+    stops: route.stops.map(([node, arrival, start, departure]) => ({ node: Number(node), arrival, start, departure })),
+  }));
+}
+
+// The checker's rule for a static instance with time windows, as
+// MAMUT-routing-tools applies it when it publishes a timeline
+// (build_static_timeline): every vehicle leaves at the depot's opening time,
+// travels for the arc cost, starts service at the later of its arrival and the
+// window's opening, and leaves after the service time. Classic families ship
+// their arc costs in the instance file but no timeline, so it is applied here,
+// in binary64, for display.
+function earliestStartSchedule(routes, arcCosts, timeWindows, serviceTimes, depot = 0) {
+  if (!Array.isArray(arcCosts) || !Array.isArray(timeWindows)) return null;
+  const opening = Number(timeWindows[depot]?.[0]) || 0;
+  // A missing cost is not a cost of zero: without it there is no schedule to show.
+  const costOf = (from, to) => {
+    const value = arcCosts[from]?.[to];
+    return value == null ? NaN : Number(value);
+  };
+  const schedule = [];
+  for (const route of routes || []) {
+    let time = opening;
+    let previous = depot;
+    const stops = [];
+    for (const raw of route) {
+      const node = Number(raw);
+      const cost = costOf(previous, node);
+      if (!Number.isFinite(cost)) return null;
+      const arrival = time + cost;
+      const windowOpening = Number(timeWindows[node]?.[0]);
+      const start = Number.isFinite(windowOpening) ? Math.max(arrival, windowOpening) : arrival;
+      const departure = start + (Number(serviceTimes?.[node]) || 0);
+      stops.push({ node, arrival, start, departure });
+      time = departure;
+      previous = node;
+    }
+    const back = costOf(previous, depot);
+    if (!Number.isFinite(back)) return null;
+    schedule.push({ departure: opening, returnArrival: time + back, stops });
+  }
+  return schedule;
+}
+
+// Everything the view needs to describe a node or an arc of the solution.
+// `arcCost(from, to)` returns a number, or null while the cost is not known;
+// `arcCostNote` then says why (still loading, not published, time-dependent).
+function buildViewerContext({ instance, routes, schedule = null, arcCost = null, arcCostNote = "", timeDependent = false }) {
+  const depot = Number(instance.depot || 0);
+  const cleanRoutes = (routes || []).map((route) => route.map((node) => Number(node)));
+  const membership = new Map();
+  cleanRoutes.forEach((route, routeIndex) => route.forEach((node, position) => membership.set(node, { route: routeIndex, position })));
+  return {
+    instance,
+    depot,
+    routes: cleanRoutes,
+    membership,
+    loads: cleanRoutes.map((route) => routeLoadProfile(route, instance.demands)),
+    capacity: instance.vehicle_capacity ?? null,
+    schedule,
+    arcCost: arcCost || (() => null),
+    arcCostNote,
+    timeDependent,
+  };
+}
+
+function viewerWindowText(instance, node) {
+  const window = instance.time_windows?.[node];
+  return Array.isArray(window) ? `[${formatViewerNumber(Number(window[0]))}, ${formatViewerNumber(Number(window[1]))}]` : "";
+}
+
+// What a node is: { title, rows: [[label, value]] }, shown as a tooltip on
+// hover and kept under the drawing on click.
+function describeViewerNode(node, context) {
+  const { instance } = context;
+  const rows = [];
+  const windowText = viewerWindowText(instance, node);
+  const point = instance.coordinates?.[node];
+  const coordinates = Array.isArray(point) ? `${formatViewerNumber(Number(point[0]))}, ${formatViewerNumber(Number(point[1]))}` : "";
+  if (node === context.depot) {
+    rows.push(["Routes", String(context.routes.length)]);
+    if (context.capacity != null) rows.push(["Vehicle capacity", formatViewerNumber(Number(context.capacity))]);
+    if (windowText) rows.push(["Opening window", windowText]);
+    if (coordinates) rows.push(["Coordinates", coordinates]);
+    return { title: `Depot · node ${node}`, rows };
+  }
+  const place = context.membership.get(node);
+  const demand = Number(instance.demands?.[node]) || 0;
+  if (place) {
+    const route = context.routes[place.route];
+    const load = context.loads[place.route];
+    rows.push(["Route", `Route ${place.route + 1} · stop ${place.position + 1} of ${route.length}`]);
+    rows.push(["Demand", formatViewerNumber(demand)]);
+    rows.push(["Load after this stop", `${formatViewerNumber(load.afterStop[place.position])} of ${formatViewerNumber(load.total)} still on board`]);
+    if (context.capacity != null) rows.push(["Route load", `${formatViewerNumber(load.total)} of capacity ${formatViewerNumber(Number(context.capacity))}`]);
+  } else {
+    rows.push(["Route", "Not visited by this solution"]);
+    rows.push(["Demand", formatViewerNumber(demand)]);
+  }
+  if (windowText) rows.push(["Time window", windowText]);
+  if (Array.isArray(instance.service_times)) rows.push(["Service time", formatViewerNumber(Number(instance.service_times[node]) || 0)]);
+  const stop = place ? context.schedule?.[place.route]?.stops?.[place.position] : null;
+  if (stop && stop.node === node) {
+    rows.push(["Arrival", formatViewerNumber(stop.arrival)]);
+    if (stop.start > stop.arrival) rows.push(["Waiting", formatViewerNumber(stop.start - stop.arrival)]);
+    rows.push(["Departure", formatViewerNumber(stop.departure)]);
+  }
+  if (coordinates) rows.push(["Coordinates", coordinates]);
+  return { title: `Customer ${node}`, rows };
+}
+
+// What an arc of a route is. `leg` counts from the depot: leg 0 leaves it, leg
+// `route.length` returns to it.
+function describeViewerArc(routeIndex, leg, context, { exact = false } = {}) {
+  const route = context.routes[routeIndex];
+  if (!route || leg < 0 || leg > route.length) return null;
+  const from = leg === 0 ? context.depot : route[leg - 1];
+  const to = leg === route.length ? context.depot : route[leg];
+  const name = (node) => (node === context.depot ? "depot" : String(node));
+  const load = context.loads[routeIndex];
+  const rows = [["Route", `Route ${routeIndex + 1} · leg ${leg + 1} of ${route.length + 1}`]];
+  const stops = context.schedule?.[routeIndex];
+  const leaves = stops ? (leg === 0 ? stops.departure : stops.stops[leg - 1]?.departure) : null;
+  const reaches = stops ? (leg === route.length ? stops.returnArrival : stops.stops[leg]?.arrival) : null;
+  if (context.timeDependent) {
+    // A time-dependent arc has no single cost: what the solution pays is the travel time at its own departure.
+    if (Number.isFinite(leaves) && Number.isFinite(reaches)) rows.push(["Travel time", `${formatViewerNumber(reaches - leaves)} at this departure`]);
+    else rows.push(["Travel time", "Depends on the departure time"]);
+  } else {
+    const cost = context.arcCost(from, to);
+    // Hovering rounds; the pinned details give the value as the instance stores it.
+    // The note can change after the context is built (loading, then failed), so it may be a function.
+    const note = typeof context.arcCostNote === "function" ? context.arcCostNote() : context.arcCostNote;
+    rows.push(["Arc cost", Number.isFinite(cost) ? (exact ? String(cost) : formatViewerNumber(cost, 3)) : note || "Not available"]);
+  }
+  rows.push(["Load on board", `${formatViewerNumber(leg === 0 ? load.total : load.afterStop[leg - 1])} of ${formatViewerNumber(load.total)}`]);
+  if (Number.isFinite(leaves)) rows.push([`Leaves ${name(from)}`, formatViewerNumber(leaves)]);
+  if (Number.isFinite(reaches)) rows.push([`Reaches ${name(to)}`, formatViewerNumber(reaches)]);
+  return { title: `Arc ${name(from)} → ${name(to)}`, from, to, rows };
+}
+
+function renderViewerFeature(feature) {
+  if (!feature) return "";
+  return `<div class="viewer-feature-title">${escapeHtml(feature.title)}</div><dl class="viewer-feature-rows">${feature.rows
+    .map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`)
+    .join("")}</dl>`;
+}
+
+// Round tick values across [low, high]: steps of 1, 2 or 5 times a power of ten.
+function niceTicks(low, high, target = 6) {
+  const span = high - low;
+  if (!(span > 0)) return [low];
+  const power = 10 ** Math.floor(Math.log10(span / target));
+  // The round step whose tick count comes closest to the one asked for.
+  const step = [1, 2, 5, 10]
+    .map((factor) => factor * power)
+    .reduce((best, candidate) => (Math.abs(span / candidate - target) < Math.abs(span / best - target) ? candidate : best));
+  const ticks = [];
+  for (let tick = Math.ceil(low / step) * step; tick <= high + step * 1e-9; tick += step) ticks.push(Number(tick.toPrecision(12)));
+  return ticks;
+}
+
+const GANTT_SOURCE_NOTES = {
+  td: "Times of the published schedule: each route leaves at its earliest optimal departure.",
+  checker: "Times of the checker's schedule published with this BKS: each route leaves when the depot opens.",
+  computed: "Earliest-start schedule computed here from the instance's arc costs, time windows and service times: each route leaves when the depot opens.",
+};
+
+// The routes of a solution with time windows as a Gantt chart: one row per
+// route in its own colour, a thin line for the time away from the depot, a
+// light bar while the vehicle waits for a window to open, a solid bar while it
+// serves. The window of a stop is drawn when the stop is pointed at; drawing
+// every window at once buries the bars under overlapping bands.
+function renderRouteGantt(schedule, hiddenRoutes = new Set()) {
+  const rows = (schedule || []).map((route, index) => ({ route, index })).filter(({ route, index }) => route && !hiddenRoutes.has(index));
+  if (rows.length === 0) return "";
+  const start = minOf(rows.map(({ route }) => route.departure));
+  const end = maxOf(rows.map(({ route }) => route.returnArrival));
+  const span = end - start > 0 ? end - start : 1;
+  const dense = rows.length > 40;
+  const rowHeight = dense ? 10 : 18;
+  const rowGap = dense ? 3 : 6;
+  const left = 44;
+  const right = 14;
+  const top = 8;
+  const plotWidth = VIEWER_WIDTH - left - right;
+  const bodyHeight = rows.length * (rowHeight + rowGap);
+  const height = top + bodyHeight + 26;
+  const x = (time) => left + ((time - start) / span) * plotWidth;
+  const number = (value) => Number(value.toFixed(2));
+  const ticks = niceTicks(start, end)
+    .map((tick) => `<line class="gantt-grid" x1="${number(x(tick))}" x2="${number(x(tick))}" y1="${top}" y2="${top + bodyHeight}" /><text class="gantt-tick" x="${number(x(tick))}" y="${top + bodyHeight + 16}" text-anchor="middle">${escapeHtml(formatViewerNumber(tick, 0))}</text>`)
+    .join("");
+  const body = rows
+    .map(({ route, index }, row) => {
+      const y = top + row * (rowHeight + rowGap);
+      const middle = y + rowHeight / 2;
+      const color = PALETTE[index % PALETTE.length];
+      const stops = route.stops
+        .map((stop, position) => {
+          const wait = stop.start > stop.arrival
+            ? `<rect class="gantt-wait" x="${number(x(stop.arrival))}" y="${number(y + rowHeight * 0.25)}" width="${number(Math.max(x(stop.start) - x(stop.arrival), 0.5))}" height="${number(rowHeight * 0.5)}" style="fill:${color}" />`
+            : "";
+          const serviceWidth = Math.max(x(stop.departure) - x(stop.start), 1.5);
+          // A wider transparent target: a service of a few seconds is a hairline on a day-long axis.
+          const hitStart = Math.min(x(stop.arrival), x(stop.start) - 3);
+          const hitWidth = Math.max(x(stop.departure) - hitStart, 7);
+          return `<g class="gantt-stop" data-node="${stop.node}" data-gantt-route="${index}" data-gantt-stop="${position}">${wait}<rect class="gantt-service" x="${number(x(stop.start))}" y="${y}" width="${number(serviceWidth)}" height="${rowHeight}" rx="1.5" style="fill:${color}" /><rect class="gantt-hit" x="${number(hitStart)}" y="${y}" width="${number(hitWidth)}" height="${rowHeight}" fill="transparent" /></g>`;
+        })
+        .join("");
+      return `<g class="gantt-row"><text class="gantt-label" x="${left - 8}" y="${number(middle)}" text-anchor="end" dominant-baseline="central">R${index + 1}</text><line class="gantt-travel" x1="${number(x(route.departure))}" x2="${number(x(route.returnArrival))}" y1="${number(middle)}" y2="${number(middle)}" style="stroke:${color}" />${stops}</g>`;
+    })
+    .join("");
+  return `<svg class="route-gantt" viewBox="0 0 ${VIEWER_WIDTH} ${height}" role="img" aria-label="Gantt chart of the routes: service and waiting over time" data-gantt-start="${start}" data-gantt-span="${span}" data-gantt-left="${left}" data-gantt-plot="${plotWidth}" data-gantt-top="${top}" data-gantt-body="${bodyHeight}">${ticks}<rect class="gantt-window" data-gantt-window x="0" y="${top}" width="0" height="${bodyHeight}" visibility="hidden" />${body}</svg>`;
+}
+
+function renderRouteGanttCard(scheduleInfo, hiddenRoutes) {
+  if (!scheduleInfo?.routes) return "";
+  const chart = renderRouteGantt(scheduleInfo.routes, hiddenRoutes);
+  if (!chart) return "";
+  return `<section class="mini-card gantt-card" data-gantt-card>
+      <div class="gantt-head"><h3>Route schedule</h3><button type="button" class="mini-link" data-download-gantt>Download SVG</button></div>
+      <div class="gantt-legend" aria-hidden="true"><span><i class="gantt-key gantt-key-service"></i>service</span><span><i class="gantt-key gantt-key-wait"></i>waiting</span><span><i class="gantt-key gantt-key-travel"></i>away from the depot</span><span><i class="gantt-key gantt-key-window"></i>time window of the stop pointed at</span></div>
+      <div class="viewer-frame gantt-frame" data-gantt-frame>${chart}<div class="viewer-tooltip" data-viewer-tooltip hidden></div></div>
+      <p class="meta-line">${escapeHtml(GANTT_SOURCE_NOTES[scheduleInfo.source] || "")}${scheduleInfo.unit ? ` Times in ${escapeHtml(scheduleInfo.unit)}.` : ""}</p>
+    </section>`;
+}
+
+// The schedule of the displayed BKS, from the most authoritative source there is.
+async function resolveViewerSchedule(entry, instance, bksData, timeDependent) {
+  const fromTd = scheduleFromTdSchedules(entry?.td_schedules);
+  if (fromTd) return { routes: fromTd, source: "td", unit: "" };
+  if (timeDependent || !Array.isArray(instance?.time_windows)) return null;
+  if (entry?.timeline_path && entry.timeline_clock === "checker") {
+    try {
+      const timeline = await fetchJsonMemo(payloadSidecarHref(entry.timeline_path));
+      const routes = scheduleFromTimeline(timeline);
+      if (routes) return { routes, source: "checker", unit: timeline.time_unit === "s" ? "seconds" : "" };
+    } catch (error) {
+      console.warn("Unable to load the route timeline", error);
+    }
+  }
+  const computed = earliestStartSchedule(bksData?.routes, instance.arc_costs, instance.time_windows, instance.service_times, Number(instance.depot || 0));
+  return computed ? { routes: computed, source: "computed", unit: "" } : null;
+}
+
+// A drawing as a file that stands on its own: the colours are CSS variables of
+// this site, the constant-width strokes and constant-size nodes are styled from
+// its stylesheet, and none of that follows the SVG out of the page. Every
+// element gets its computed paint written on it, in the units of the drawing.
+function serializeSvgForDownload(svg, title) {
+  const box = svg.viewBox.baseVal;
+  const screen = svg.getBoundingClientRect();
+  const unitsPerPixel = screen.width > 0 ? box.width / screen.width : 1;
+  const nodeScale = Number(svg.style.getPropertyValue("--node-scale")) || 1;
+  const clone = svg.cloneNode(true);
+  const originals = svg.querySelectorAll("*");
+  const copies = clone.querySelectorAll("*");
+  const drop = [];
+  originals.forEach((element, index) => {
+    const copy = copies[index];
+    if (element.matches(".arc-hit, .gantt-hit, [data-gantt-window]")) {
+      drop.push(copy);
+      return;
+    }
+    if (!(element instanceof SVGGraphicsElement) || element.tagName === "g") {
+      copy.removeAttribute("style");
+      return;
+    }
+    const style = getComputedStyle(element);
+    copy.removeAttribute("style");
+    copy.setAttribute("fill", style.fill);
+    if (style.stroke !== "none") {
+      const width = parseFloat(style.strokeWidth) || 0;
+      copy.setAttribute("stroke", style.stroke);
+      copy.setAttribute("stroke-width", String(Number((style.vectorEffect === "non-scaling-stroke" ? width * unitsPerPixel : width).toFixed(3))));
+    }
+    if (style.opacity !== "1") copy.setAttribute("opacity", style.opacity);
+    if (style.fillOpacity !== "1") copy.setAttribute("fill-opacity", style.fillOpacity);
+    if (style.strokeOpacity !== "1") copy.setAttribute("stroke-opacity", style.strokeOpacity);
+    copy.removeAttribute("vector-effect");
+    if (element.tagName === "text") {
+      copy.setAttribute("font-family", style.fontFamily);
+      copy.setAttribute("font-size", style.fontSize);
+    }
+    const node = element.parentElement?.closest?.(".viewer-node");
+    if (node && nodeScale !== 1) {
+      const cx = node.dataset.cx;
+      const cy = node.dataset.cy;
+      copy.setAttribute("transform", `translate(${cx} ${cy}) scale(${Number(nodeScale.toFixed(4))}) translate(${-cx} ${-cy})`);
+    }
+  });
+  drop.forEach((element) => element.remove());
+  const background = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  background.setAttribute("x", String(box.x));
+  background.setAttribute("y", String(box.y));
+  background.setAttribute("width", String(box.width));
+  background.setAttribute("height", String(box.height));
+  background.setAttribute("fill", getComputedStyle(svg).backgroundColor);
+  clone.insertBefore(background, clone.firstChild);
+  if (title) {
+    const titleElement = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    titleElement.textContent = title;
+    clone.insertBefore(titleElement, clone.firstChild);
+  }
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", String(Math.round(screen.width)));
+  clone.setAttribute("height", String(Math.round(screen.height)));
+  clone.removeAttribute("class");
+  clone.removeAttribute("style");
+  clone.removeAttribute("tabindex");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}\n`;
+}
+
+// Wires one rendering of the record's drawings. `viewer` outlives the
+// rendering (the page redraws itself on every option change): it holds the
+// view, the selection and the context that describes nodes and arcs.
+function setupInstanceViewer(root, viewer, hooks = {}) {
+  const frame = root.querySelector("[data-viewer]");
+  const svg = frame?.querySelector("svg");
+  if (!frame || !svg) return;
+  const details = root.querySelector("[data-viewer-details]");
+  const ganttFrame = root.querySelector("[data-gantt-frame]");
+  const gantt = ganttFrame?.querySelector("svg");
+
+  const applyView = () => {
+    const view = viewer.view;
+    svg.setAttribute("viewBox", `${Number(view.x.toFixed(3))} ${Number(view.y.toFixed(3))} ${Number(view.w.toFixed(3))} ${Number(view.h.toFixed(3))}`);
+    // Node markers keep their size on screen: they are drawn for the full view and shrink as the view narrows.
+    svg.style.setProperty("--node-scale", String(view.w / VIEWER_WIDTH));
+    frame.classList.toggle("zoomed", view.w < VIEWER_WIDTH - 0.5);
+    const reset = frame.querySelector('[data-view-zoom="reset"]');
+    if (reset) reset.disabled = view.w >= VIEWER_WIDTH - 0.5;
+  };
+  const drawingPoint = (event) => {
+    const box = svg.getBoundingClientRect();
+    return {
+      x: viewer.view.x + ((event.clientX - box.left) / box.width) * viewer.view.w,
+      y: viewer.view.y + ((event.clientY - box.top) / box.height) * viewer.view.h,
+    };
+  };
+  const zoomAtCentre = (factor) => {
+    viewer.view = zoomViewerView(viewer.view, factor, viewer.view.x + viewer.view.w / 2, viewer.view.y + viewer.view.h / 2);
+    applyView();
+  };
+  const resetView = () => {
+    viewer.view = clampViewerView({ x: 0, y: 0, w: VIEWER_WIDTH });
+    applyView();
+  };
+
+  frame.querySelectorAll("[data-view-zoom]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.viewZoom === "in") zoomAtCentre(1.5);
+      else if (button.dataset.viewZoom === "out") zoomAtCentre(1 / 1.5);
+      else resetView();
+    });
+  });
+  // A plain wheel scrolls the page, as it does everywhere else on it; with Ctrl
+  // (which is also what a trackpad pinch sends) it zooms on the cursor.
+  svg.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const point = drawingPoint(event);
+    viewer.view = zoomViewerView(viewer.view, Math.exp(-event.deltaY * 0.0022), point.x, point.y);
+    applyView();
+  }, { passive: false });
+  svg.addEventListener("dblclick", (event) => {
+    const point = drawingPoint(event);
+    viewer.view = zoomViewerView(viewer.view, event.shiftKey ? 1 / 2 : 2, point.x, point.y);
+    applyView();
+  });
+  svg.addEventListener("keydown", (event) => {
+    const step = viewer.view.w * 0.15;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (event.key === "+" || event.key === "=") zoomAtCentre(1.5);
+    else if (event.key === "-" || event.key === "_") zoomAtCentre(1 / 1.5);
+    else if (event.key === "0") resetView();
+    else if (moves[event.key]) {
+      viewer.view = clampViewerView({ ...viewer.view, x: viewer.view.x + moves[event.key][0], y: viewer.view.y + moves[event.key][1] });
+      applyView();
+    } else return;
+    event.preventDefault();
+  });
+
+  // Dragging pans. A press that does not travel is a click, and selects.
+  let drag = null;
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    drag = { id: event.pointerId, clientX: event.clientX, clientY: event.clientY, view: viewer.view, moved: false };
+  });
+  svg.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    // A press that has not travelled far enough to capture the pointer can be
+    // released outside the drawing, and that release is never reported here.
+    // Without the button the press is over; it must not become a pan on hover.
+    if (!(event.buttons & 1)) {
+      drag = null;
+      frame.classList.remove("panning");
+      return;
+    }
+    const dx = event.clientX - drag.clientX;
+    const dy = event.clientY - drag.clientY;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      svg.setPointerCapture?.(event.pointerId);
+      frame.classList.add("panning");
+      hideTooltip(frame);
+    }
+    const box = svg.getBoundingClientRect();
+    viewer.view = clampViewerView({ ...drag.view, x: drag.view.x - (dx / box.width) * drag.view.w, y: drag.view.y - (dy / box.height) * drag.view.h });
+    applyView();
+  });
+  const endDrag = (event) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    viewer.pannedAt = drag.moved ? performance.now() : 0;
+    drag = null;
+    frame.classList.remove("panning");
+  };
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+
+  // What an element of either drawing stands for.
+  const featureOf = (target) => {
+    const arc = target.closest?.(".arc-hit");
+    if (arc) return { kind: "arc", route: Number(arc.dataset.arcRoute), leg: Number(arc.dataset.arcLeg) };
+    const node = target.closest?.("[data-node]");
+    if (node) return { kind: "node", node: Number(node.dataset.node) };
+    return null;
+  };
+  const describe = (feature, exact = false) => {
+    if (!feature || !viewer.context) return null;
+    return feature.kind === "arc"
+      ? describeViewerArc(feature.route, feature.leg, viewer.context, { exact })
+      : describeViewerNode(feature.node, viewer.context);
+  };
+
+  function hideTooltip(host) {
+    const tooltip = host.querySelector("[data-viewer-tooltip]");
+    if (tooltip) tooltip.hidden = true;
+  }
+  const showTooltip = (host, event, feature) => {
+    const tooltip = host.querySelector("[data-viewer-tooltip]");
+    const described = describe(feature);
+    if (!tooltip || !described) return;
+    tooltip.innerHTML = renderViewerFeature(described);
+    tooltip.hidden = false;
+    // Beside the cursor: to its left near the right edge of the drawing, above it
+    // when there is no room left in the window below. It may hang out of a short
+    // drawing (a Gantt of two routes) rather than sit on what is pointed at.
+    const box = host.getBoundingClientRect();
+    const x = event.clientX - box.left;
+    const y = event.clientY - box.top;
+    const width = tooltip.offsetWidth;
+    const height = tooltip.offsetHeight;
+    const fitsBelow = event.clientY + 14 + height <= window.innerHeight - 4;
+    const fitsAbove = event.clientY - height - 12 >= 4;
+    tooltip.style.left = `${Math.max(4, x + 14 + width > box.width ? x - width - 12 : x + 14)}px`;
+    tooltip.style.top = `${fitsBelow || !fitsAbove ? y + 14 : y - height - 12}px`;
+  };
+
+  // The time window of the Gantt stop pointed at, as a band behind its row.
+  const showGanttWindow = (stopElement) => {
+    const band = gantt?.querySelector("[data-gantt-window]");
+    if (!band) return;
+    const window = stopElement ? viewer.context?.instance.time_windows?.[Number(stopElement.dataset.node)] : null;
+    if (!Array.isArray(window)) {
+      band.setAttribute("visibility", "hidden");
+      return;
+    }
+    const start = Number(gantt.dataset.ganttStart);
+    const span = Number(gantt.dataset.ganttSpan);
+    const left = Number(gantt.dataset.ganttLeft);
+    const plot = Number(gantt.dataset.ganttPlot);
+    const from = Math.max(left, left + ((Number(window[0]) - start) / span) * plot);
+    const to = Math.min(left + plot, left + ((Number(window[1]) - start) / span) * plot);
+    const row = stopElement.querySelector(".gantt-service");
+    band.setAttribute("x", String(from));
+    band.setAttribute("width", String(Math.max(to - from, 1)));
+    band.setAttribute("y", row.getAttribute("y"));
+    band.setAttribute("height", row.getAttribute("height"));
+    band.setAttribute("visibility", "visible");
+  };
+
+  const applySelection = () => {
+    const selection = viewer.selection;
+    root.querySelectorAll(".viewer-selected").forEach((element) => element.classList.remove("viewer-selected"));
+    if (selection?.kind === "node") {
+      root.querySelectorAll(`[data-node="${selection.node}"]`).forEach((element) => element.classList.add("viewer-selected"));
+    } else if (selection?.kind === "arc") {
+      svg.querySelector(`.arc-hit[data-arc-route="${selection.route}"][data-arc-leg="${selection.leg}"]`)?.classList.add("viewer-selected");
+    }
+    if (!details) return;
+    const described = describe(selection, true);
+    details.innerHTML = described
+      ? `<div class="viewer-details-head"><h3>Selected</h3><button type="button" class="mini-link" data-viewer-clear>Clear</button></div>${renderViewerFeature(described)}`
+      : '<p class="meta-line">Point at a customer or an arc for its details; click to keep them here. Drag the drawing to move it; use the buttons, a double-click or Ctrl + wheel to zoom.</p>';
+    details.querySelector("[data-viewer-clear]")?.addEventListener("click", () => {
+      viewer.selection = null;
+      applySelection();
+    });
+  };
+  viewer.refresh = applySelection;
+
+  const wire = (host, drawing) => {
+    if (!host || !drawing) return;
+    drawing.addEventListener("pointermove", (event) => {
+      if (drag?.moved) return;
+      const feature = featureOf(event.target);
+      if (!feature) {
+        hideTooltip(host);
+        if (drawing === gantt) showGanttWindow(null);
+        return;
+      }
+      if (drawing === gantt) showGanttWindow(event.target.closest(".gantt-stop"));
+      if (feature.kind === "arc") hooks.onArcNeeded?.();
+      showTooltip(host, event, feature);
+    });
+    drawing.addEventListener("pointerleave", () => {
+      hideTooltip(host);
+      if (drawing === gantt) showGanttWindow(null);
+    });
+    drawing.addEventListener("click", (event) => {
+      // The click that ends a pan is not a selection. Only that click: a pan that
+      // ended without one (a cancelled gesture) must not cost the next real click.
+      const pannedAt = viewer.pannedAt;
+      viewer.pannedAt = 0;
+      if (pannedAt && performance.now() - pannedAt < 400) return;
+      const feature = featureOf(event.target);
+      // A click on the background keeps the selection: it is how a drag that did not move ends, too.
+      if (!feature) return;
+      viewer.selection = feature;
+      applySelection();
+      if (feature.kind === "arc") {
+        hooks.onArcNeeded?.();
+        const arc = describeViewerArc(feature.route, feature.leg, viewer.context);
+        if (arc) hooks.onArcSelected?.(arc.from, arc.to);
+      }
+    });
+  };
+  wire(frame, svg);
+  wire(ganttFrame, gantt);
+
+  root.querySelector("[data-download-svg]")?.addEventListener("click", () => hooks.onDownload?.(svg, "view"));
+  root.querySelector("[data-download-gantt]")?.addEventListener("click", () => gantt && hooks.onDownload?.(gantt, "schedule"));
+
+  applyView();
+  applySelection();
+}
+
+// The name of the record, as a heading. It used to appear only as the last,
+// 12px crumb of the breadcrumb trail.
+function renderRecordHeader(payload) {
+  const summary = payload.summary || {};
+  const solomonClass = summary.historical_topology_type
+    ? `class ${summary.historical_topology_type}${summary.historical_tw_type || ""}`
+    : "";
+  const facts = [
+    summary.problem_type,
+    summary.benchmark_name,
+    summary.metric_variant,
+    summary.place_slug ? placeLabel(summary.place_slug) : "",
+    solomonClass,
+    summary.num_customers != null ? `${summary.num_customers} customers` : "",
+  ].filter(Boolean);
+  return `<header class="record-head"><h1 class="record-title">${escapeHtml(summary.display_name || payload.title)}</h1><p class="record-sub">${facts.map((fact) => escapeHtml(fact)).join(" · ")}</p></header>`;
+}
+
 async function renderInstancePage(payload, options = {}) {
   const inWorkbench = options.inWorkbench === true;
   const pageTitle = inWorkbench ? `Workbench: ${payload.title}` : payload.title;
@@ -3077,6 +4339,39 @@ async function renderInstancePage(payload, options = {}) {
   let routeFunctionsData = null;
   let routeFunctionsStatus = "idle";
   const supportsArcFunctions = Boolean(payload.artifact_links.atf_json_path);
+  const timeDependent = TIME_DEPENDENT_PROBLEM_TYPES.has(payload.summary.problem_type);
+  // The interactive drawing: its view and selection outlive each redraw of the page.
+  const viewer = { view: clampViewerView({ x: 0, y: 0, w: VIEWER_WIDTH }), selection: null, context: null, refresh: null };
+  // Arc costs, from wherever this instance keeps them. A matrix in the file is
+  // read directly, Euclidean costs are computed per arc (a 4000-customer matrix
+  // would be 16 million numbers), and a distances sidecar is fetched the first
+  // time an arc is pointed at. A time-dependent arc has no single cost.
+  const arcCosts = { get: () => null, note: timeDependent ? "" : "Not published with this instance", load: null };
+  if (!timeDependent && Array.isArray(rawInstance.arc_costs)) {
+    arcCosts.get = (from, to) => Number(rawInstance.arc_costs[from]?.[to]);
+  } else if (!timeDependent && vrpIsCollection(rawInstance) && rawInstance.arc_costs_source?.model === "euclidean") {
+    const decimals = vrpCollectionDecimals(rawInstance);
+    arcCosts.get = (from, to) => {
+      const a = rawInstance.coordinates?.[from];
+      const b = rawInstance.coordinates?.[to];
+      if (!Array.isArray(a) || !Array.isArray(b)) return null;
+      return from === to ? 0 : Number(Math.hypot(Number(b[0]) - Number(a[0]), Number(b[1]) - Number(a[1])).toFixed(decimals));
+    };
+  } else if (!timeDependent && payload.artifact_links.distances_path) {
+    arcCosts.note = "Loading the cost matrix…";
+    arcCosts.load = async () => {
+      arcCosts.load = null;
+      try {
+        const matrix = await fetchDistancesSidecar(artifactHref(payload.artifact_links.distances_path), payload.artifact_links.distances_sha256, rawInstance);
+        arcCosts.get = (from, to) => Number(matrix[from]?.[to]);
+      } catch (error) {
+        console.warn("Unable to load the distances sidecar", error);
+        arcCosts.note = "The cost matrix could not be loaded";
+      }
+      viewer.refresh?.();
+    };
+  }
+  let scheduleInfo = await resolveViewerSchedule(selectedEntry, rawInstance, selectedBksData, timeDependent);
   const displayOptions = {
     hiddenRoutes: new Set(),
     depotLegMode: usesRoadMetric(payload.summary) ? "full" : "faded",
@@ -3096,7 +4391,9 @@ async function renderInstancePage(payload, options = {}) {
           ["Problem", payload.summary.problem_type],
           ["Family", payload.summary.benchmark_name],
           ["Variant", payload.summary.metric_variant || "historical"],
-          ["Place", payload.summary.place_slug || payload.summary.historical_topology_type || "n/a"],
+          // A classic instance has a class (C1, RC2), not a place: each gets its own row, and only when it exists.
+          ...(payload.summary.place_slug ? [["Place", placeLabel(payload.summary.place_slug)]] : []),
+          ...(payload.summary.historical_topology_type ? [["Class", `${payload.summary.historical_topology_type}${payload.summary.historical_tw_type || ""}`]] : []),
           ["Size", payload.summary.size_bucket],
           ["Customers", payload.summary.num_customers],
           ["Vehicles", payload.summary.num_vehicles ?? payload.summary.num_vehicles_lb ?? "unlimited"],
@@ -3121,7 +4418,7 @@ async function renderInstancePage(payload, options = {}) {
           ${payload.artifact_links.atf_json_path ? `<li><a href="${artifactHref(payload.artifact_links.atf_json_path)}">${escapeHtml(payload.artifact_links.atf_json_path.split("/").pop().replace(/^.*?\.atf\./, "atf."))}</a></li>` : ""}
         </ul><div class="meta-line" style="margin-top:0.8rem">Published ${escapeHtml(payload.snapshot.published_at)} from commit ${escapeHtml(payload.snapshot.source_commit)}</div>`,
       ),
-      renderCard("BKS Selector", `${renderBksSelector(payload.bks_entries, selectedIndex)}${selectedEntry ? `<div class="mini-card" style="margin-top:0.8rem">${renderStatGrid([["Objective", selectedEntry.objective_function], ["Routes", routesStatValue(selectedEntry)], ["Cost", { html: costSpan(displayedCost(selectedEntry), "stat-cost") }], ...evaluationStatRows(selectedEntry), ...optimalityStatRows(selectedEntry), ["Method", selectedEntry.method || 'n/a'], ["Authors", selectedEntry.authors || 'n/a'], ...(selectedEntry.license ? [["License", selectedEntry.license_url ? { html: `<a href="${safeExternalHref(selectedEntry.license_url)}" target="_blank" rel="noopener">${escapeHtml(selectedEntry.license)}</a>` } : selectedEntry.license]] : [])])}<div class="inline-actions" style="margin-top:0.8rem"><a class="mini-link" href="${artifactHref(selectedEntry.artifact_path)}">Download BKS</a></div></div>` : ''}`),
+      renderCard("BKS Selector", `${renderBksSelector(payload.bks_entries, selectedIndex)}${selectedEntry ? `<div class="mini-card" style="margin-top:0.8rem">${renderStatGrid([["Objective", selectedEntry.objective_function], ["Routes", routesStatValue(selectedEntry)], [binary64CostLabel(selectedEntry), { html: costSpan(displayedCost(selectedEntry), "stat-cost") }], ...evaluationStatRows(selectedEntry), ...optimalityStatRows(selectedEntry), ["Method", selectedEntry.method || 'n/a'], ["Authors", selectedEntry.authors || 'n/a'], ...(selectedEntry.license ? [["License", selectedEntry.license_url ? { html: `<a href="${safeExternalHref(selectedEntry.license_url)}" target="_blank" rel="noopener">${escapeHtml(selectedEntry.license)}</a>` } : selectedEntry.license]] : [])])}<div class="inline-actions" style="margin-top:0.8rem"><a class="mini-link" href="${artifactHref(selectedEntry.artifact_path)}">Download BKS</a></div></div>` : ''}`),
       renderCard(
         "Related Links",
         `<ul class="link-list">
@@ -3133,26 +4430,26 @@ async function renderInstancePage(payload, options = {}) {
       renderCard(
         "Actions",
         inWorkbench
-          ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.route_path)}">Open Public Page</a><a class="button-link" href="${routeHref('/benchmarks/')}">Browse Benchmarks</a></div>`
+          ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.route_path)}">Open public page</a><a class="button-link" href="${routeHref('/benchmarks/')}">Browse benchmarks</a></div>`
           : supportsWorkbenchInstance(payload.summary)
-            ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.workbench_route_path)}?instance=${encodeURIComponent(payload.route_path)}">Open In Workbench</a></div>`
-            : `<div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse Benchmarks</a></div>`,
+            ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.workbench_route_path)}?instance=${encodeURIComponent(payload.route_path)}">Open in workbench</a></div>`
+            : `<div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse benchmarks</a></div>`,
       ),
     ].filter(Boolean);
     state.aside.innerHTML = asideCards.join("");
 
-    const routeLegend = Array.isArray(selectedBksData?.routes)
-      ? `<div class="route-legend">${selectedBksData.routes
-          .map(
-            (route, index) =>
-              `<div class="legend-item"><span class="legend-swatch" style="background:${PALETTE[index % PALETTE.length]}"></span><span>Route ${index + 1} · ${route.length} clients</span></div>`,
-          )
-          .join("")}</div>`
+    // The routes are listed, coloured and toggled in the sidebar; only their absence needs saying here.
+    const noRoutesNotice = Array.isArray(selectedBksData?.routes)
+      ? ""
       : `<div class="empty-state">No route overlay is available for this instance.</div>`;
 
     state.stage.innerHTML = `
       <div class="viewer-stage">
+        ${renderRecordHeader(payload)}
         ${renderPreviewSvg(instanceData, selectedBksData, selectedEntry, {
+          interactive: true,
+          // The headline is the 2-decimal cost; the binary64 display and the exact fraction are in the BKS card.
+          compactCost: true,
           geometryMeta: mergeGeometryMeta(geometryMeta, selectedRouteGeometryMeta),
           metricVariant: payload.summary.metric_variant,
           viewerRenderMode: selectedRouteGeometryMeta ? "cached_road" : payload.summary.viewer_render_mode,
@@ -3160,10 +4457,8 @@ async function renderInstancePage(payload, options = {}) {
           interactiveArcs: supportsArcFunctions,
           displayOptions,
         })}
-        <section class="mini-card">
-          <h3>Route Legend</h3>
-          ${routeLegend}
-        </section>
+        ${noRoutesNotice}
+        ${Array.isArray(rawInstance.time_windows) ? renderRouteGanttCard(scheduleInfo, displayOptions.hiddenRoutes) : ""}
         ${renderArcFunctionsCard(arcState)}
         ${renderTdScheduleSection(selectedEntry, instanceData, selectedScheduleRoute, routeFunctionsData, selectedEntry?.route_functions_path && routeFunctionsStatus === "idle" ? "loading" : routeFunctionsStatus)}
       </div>`;
@@ -3194,7 +4489,11 @@ async function renderInstancePage(payload, options = {}) {
         const [bks, geometry] = await Promise.all([
           fetchJsonMemo(artifactHref(entry.artifact_path)), routeGeometryMetaForEntry(entry),
         ]);
+        const schedule = await resolveViewerSchedule(entry, rawInstance, bks, timeDependent);
         if (request !== selectionRequest) return;
+        scheduleInfo = schedule;
+        // Routes, legs and stops are numbered per solution: a selection does not carry over.
+        viewer.selection = null;
         selectedIndex = index;
         selectedEntry = entry;
         selectedBksData = bks;
@@ -3267,25 +4566,43 @@ async function renderInstancePage(payload, options = {}) {
       selectedScheduleRoute = Number(event.target.value) || 0;
       renderSelectedState();
     });
+    viewer.context = buildViewerContext({
+      instance: rawInstance,
+      routes: selectedBksData?.routes || [],
+      schedule: scheduleInfo?.routes || null,
+      arcCost: (from, to) => arcCosts.get(from, to),
+      arcCostNote: () => arcCosts.note,
+      timeDependent,
+    });
+    setupInstanceViewer(state.stage, viewer, {
+      onArcNeeded: () => arcCosts.load?.(),
+      // A time-dependent arc also opens its arrival-time and travel-time functions below the drawing.
+      onArcSelected: async (from, to) => {
+        if (!supportsArcFunctions) return;
+        arcState = { status: "loading", from, to };
+        renderSelectedState();
+        try {
+          const sidecar = await fetchInstanceAtfArcs(payload.artifact_links.atf_json_path);
+          const arc = sidecar.arcs.get(`${from},${to}`);
+          if (!arc) throw new Error(`Arc ${from} → ${to} is missing from the ATF sidecar.`);
+          arcState = { status: "ready", from, to, xs: arc.xs, ys: arc.ys };
+        } catch (error) {
+          arcState = { status: "error", from, to, message: String(error?.message || error) };
+        }
+        renderSelectedState();
+      },
+      onDownload: (svg, kind) => {
+        const name = payload.summary.display_name || payload.title;
+        const objective = selectedEntry?.objective_function || "instance";
+        const label = kind === "schedule" ? "Route schedule" : "Routes";
+        downloadTextFile(
+          `${name}.${objective}.${kind === "schedule" ? "schedule" : "routes"}.svg`,
+          serializeSvgForDownload(svg, `${name} · ${objective} · ${label}`),
+          "image/svg+xml",
+        );
+      },
+    });
     if (supportsArcFunctions) {
-      state.stage.querySelectorAll(".arc-hit").forEach((segment) => {
-        segment.style.cursor = "pointer";
-        segment.addEventListener("click", async () => {
-          const from = Number(segment.dataset.arcFrom);
-          const to = Number(segment.dataset.arcTo);
-          arcState = { status: "loading", from, to };
-          renderSelectedState();
-          try {
-            const sidecar = await fetchInstanceAtfArcs(payload.artifact_links.atf_json_path);
-            const arc = sidecar.arcs.get(`${from},${to}`);
-            if (!arc) throw new Error(`Arc ${from} → ${to} is missing from the ATF sidecar.`);
-            arcState = { status: "ready", from, to, xs: arc.xs, ys: arc.ys };
-          } catch (error) {
-            arcState = { status: "error", from, to, message: String(error?.message || error) };
-          }
-          renderSelectedState();
-        });
-      });
       if (arcState?.status === "ready") {
         const ttf = arcState.ys.map((y, k) => y - arcState.xs[k]);
         attachArcChartHover(state.stage, "atf", arcState.xs, arcState.ys, (t, v) => `t = ${formatScheduleTime(t)} → arrival α(t) = ${formatScheduleTime(v)}`);
@@ -3583,7 +4900,7 @@ function renderHistoryDetail(payload) {
       ["Instances", payload.counts.instance_count],
       ["BKS", payload.counts.bks_count],
     ])}</article>`,
-    `<article class="mini-card"><h3>Actions</h3><div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse Benchmarks</a><a class="button-link" href="${routeHref('/history/')}">Back to History</a></div></article>`,
+    `<article class="mini-card"><h3>Actions</h3><div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse benchmarks</a><a class="button-link" href="${routeHref('/history/')}">Back to History</a></div></article>`,
   ].join("");
   setStatus(`Loaded snapshot ${payload.snapshot.snapshot_id}`);
 }
@@ -3750,179 +5067,6 @@ function enuToGeodetic(east, north, up, refLatDeg, refLonDeg, refAlt) {
   return ecefToGeodetic(ref.x + dx, ref.y + dy, ref.z + dz);
 }
 
-function safeHeader(getter, key, fallback) {
-  try {
-    return getter(key);
-  } catch (_error) {
-    return fallback;
-  }
-}
-
-function parseRefLla(comment) {
-  const match = comment.match(/LLA\(\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\)/i);
-  if (!match) {
-    return null;
-  }
-  return {
-    lat: Number.parseFloat(match[1]),
-    lon: Number.parseFloat(match[2]),
-    alt: Number.parseFloat(match[3]),
-  };
-}
-
-function extractSection(text, sectionName, nextSectionName) {
-  const pattern = new RegExp(`${sectionName}\\s*([\\s\\S]*?)\\n${nextSectionName}\\b`, "i");
-  const match = text.match(pattern);
-  if (!match) {
-    throw new Error(`Could not extract ${sectionName}.`);
-  }
-  return match[1].trim();
-}
-
-function parseNodeCoords(sectionText) {
-  return sectionText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const parts = line.split(/\s+/);
-      if (parts.length < 3) {
-        throw new Error(`Invalid NODE_COORD_SECTION row: '${line}'`);
-      }
-      return {
-        id: Number.parseInt(parts[0], 10),
-        x: Number.parseFloat(parts[1]),
-        y: Number.parseFloat(parts[2]),
-      };
-    });
-}
-
-function parseDemands(sectionText) {
-  const demands = new Map();
-  for (const line of sectionText.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      continue;
-    }
-    const parts = trimmed.split(/\s+/);
-    if (parts.length < 2) {
-      continue;
-    }
-    demands.set(Number.parseInt(parts[0], 10), Number.parseInt(parts[1], 10));
-  }
-  return demands;
-}
-
-function parseSol(text) {
-  const routes = [];
-  for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*Route\s*#\d+\s*:\s*(.*)$/i);
-    if (!match) {
-      continue;
-    }
-    const stops = match[1]
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((value) => Number.parseInt(value, 10))
-      .filter((value) => Number.isInteger(value));
-    routes.push(stops);
-  }
-  if (routes.length === 0) {
-    throw new Error("No 'Route #k: ...' lines found in solution file.");
-  }
-  return routes;
-}
-
-function normalizeUploadedSolutionRoutes(rawRoutes, dimension) {
-  const allStops = rawRoutes.flat();
-  if (allStops.length === 0) {
-    throw new Error("Solution contains no customer stops.");
-  }
-
-  const customerCount = Math.max(0, dimension - 1);
-  // allStops is every customer in the solution; the spread form would cap this
-  // viewer at whatever argument count the engine allows.
-  const minId = minOf(allStops);
-  const maxId = maxOf(allStops);
-  let mode = "customer-1based";
-  let transform = (value) => value;
-
-  if (minId >= 1 && maxId <= customerCount) {
-    mode = "customer-1based";
-    transform = (value) => value;
-  } else if (minId >= 0 && maxId <= customerCount - 1 && allStops.includes(0)) {
-    mode = "customer-0based";
-    transform = (value) => value + 1;
-  } else if (minId >= 2 && maxId <= dimension) {
-    mode = "instance-node-id";
-    transform = (value) => value - 1;
-  } else {
-    throw new Error("Unable to normalize solution routes against the uploaded instance dimension.");
-  }
-
-  const routes = rawRoutes.map((route) => route.map((value) => transform(Number(value))).filter((value) => value !== 0));
-  const invalidStops = routes.flat().filter((value) => value < 1 || value > customerCount);
-  if (invalidStops.length > 0) {
-    throw new Error(`Route contains invalid customer indices after normalization: ${invalidStops.slice(0, 6).join(", ")}`);
-  }
-
-  const uniqueCustomers = new Set(routes.flat());
-  return {
-    routes,
-    info: {
-      mode,
-      coverage: `${uniqueCustomers.size}/${customerCount}`,
-    },
-  };
-}
-
-function parseVrpText(text, fileName) {
-  const getHeaderValue = (key) => {
-    const pattern = new RegExp(`^\\s*${key}\\s*:\\s*(.+)$`, "im");
-    const match = text.match(pattern);
-    if (!match) {
-      throw new Error(`Missing header: ${key}`);
-    }
-    return match[1].trim();
-  };
-
-  const name = safeHeader(getHeaderValue, "NAME", fileName.replace(/\.vrp$/i, ""));
-  const comment = safeHeader(getHeaderValue, "COMMENT", "");
-  const dimension = Number.parseInt(getHeaderValue("DIMENSION"), 10);
-  const capacity = Number.parseInt(getHeaderValue("CAPACITY"), 10);
-  if (!Number.isFinite(dimension) || dimension < 2) {
-    throw new Error("Invalid DIMENSION value.");
-  }
-
-  const ref = parseRefLla(comment);
-  if (!ref) {
-    throw new Error("COMMENT does not contain reference LLA(lat, lon, alt).");
-  }
-
-  const nodeSection = extractSection(text, "NODE_COORD_SECTION", "DEMAND_SECTION");
-  const demandSection = extractSection(text, "DEMAND_SECTION", "DEPOT_SECTION");
-  const rawNodes = parseNodeCoords(nodeSection);
-  const demands = parseDemands(demandSection);
-  if (rawNodes.length !== dimension) {
-    throw new Error(`NODE_COORD_SECTION has ${rawNodes.length} rows, expected ${dimension}.`);
-  }
-
-  const coordinates = rawNodes.map((node) => {
-    const geo = enuToGeodetic(node.x, node.y, 0.0, ref.lat, ref.lon, ref.alt);
-    return [geo.lon, geo.lat];
-  });
-
-  return {
-    name,
-    dimension,
-    capacity,
-    depot: 0,
-    coordinates,
-    demands: Array.from({ length: dimension }, (_value, index) => demands.get(index + 1) || 0),
-  };
-}
-
 function projectEnuInstanceCoordinates(payload) {
   const refPayload = payload?.reference_lla;
   const refLat = Number(refPayload?.lat);
@@ -3989,64 +5133,6 @@ function withPlanarDisplayFrame(payload) {
     planarCoordinates: payload.coordinates,
     planar: true,
   };
-}
-
-function parseUploadedInstanceJson(payload, fileName) {
-  const projected = withPlanarDisplayFrame(projectEnuInstanceCoordinates(payload));
-  const coordinates = Array.isArray(projected?.coordinates)
-    ? projected.coordinates.map(normalizeGeometryPoint)
-    : [];
-  if (coordinates.length === 0 || coordinates.some((point) => !point)) {
-    throw new Error(`JSON instance '${fileName}' does not expose a usable coordinates array.`);
-  }
-
-  return {
-    name: payload.instance_id || payload.instance_name || payload.name || fileName,
-    dimension: coordinates.length,
-    capacity: Number.isFinite(Number(payload.vehicle_capacity)) ? Number(payload.vehicle_capacity) : Number(payload.capacity) || null,
-    depot: Number.isFinite(Number(payload.depot)) ? Number(payload.depot) : 0,
-    coordinates,
-    ...(projected.planar ? { planar: true, planarCoordinates: projected.planarCoordinates } : {}),
-    demands: Array.isArray(payload.demands) ? payload.demands.map((value) => Number(value) || 0) : Array.from({ length: coordinates.length }, () => 0),
-  };
-}
-
-function parseUploadedInstanceText(text, fileName) {
-  if (/\.json$/i.test(fileName)) {
-    return parseUploadedInstanceJson(JSON.parse(text), fileName);
-  }
-  return parseVrpText(text, fileName);
-}
-
-function parseUploadedSolutionText(text, fileName, dimension) {
-  const rawRoutes = /\.json$/i.test(fileName)
-    ? (() => {
-        const payload = JSON.parse(text);
-        if (Array.isArray(payload)) {
-          return payload;
-        }
-        if (Array.isArray(payload?.routes)) {
-          return payload.routes;
-        }
-        throw new Error(`JSON solution '${fileName}' does not expose a routes array.`);
-      })()
-    : parseSol(text);
-  return normalizeUploadedSolutionRoutes(rawRoutes, dimension);
-}
-
-function parseUploadedMetaText(text, fileName) {
-  const payload = JSON.parse(text);
-  if (!Array.isArray(payload?.nodes)) {
-    throw new Error(`Metadata sidecar '${fileName}' does not expose a nodes array.`);
-  }
-  return payload;
-}
-
-function uploadedRouteLoad(route, instanceData) {
-  return route.reduce((total, stopIndex) => {
-    const demand = Number(instanceData?.demands?.[stopIndex]);
-    return total + (Number.isFinite(demand) ? demand : 0);
-  }, 0);
 }
 
 function renderObjectives(payload) {
@@ -4579,8 +5665,8 @@ async function buildInstanceVrpExport(links, kind) {
   return { filename, text: instanceToVrpText(instance, arcCosts, { edgeWeightType, decimals }) };
 }
 
-function downloadTextFile(filename, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+function downloadTextFile(filename, text, type = "text/plain;charset=utf-8") {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
@@ -4639,8 +5725,14 @@ export {
   catalogGeometryValue,
   catalogSortOptions,
   compareCatalogItems,
+  bindFilterControls,
   displayedCost,
   evaluationStatRows,
+  parseSizeRange,
+  placeLabel,
+  renderChoiceFilter,
+  renderRangeFilter,
+  sizeRangeMatches,
   escapeHtml,
   optimalityStatRows,
   fetchJson,
@@ -4654,10 +5746,7 @@ export {
   normalizeRoute,
   normalizeCatalogSort,
   normalizeSortDirection,
-  parseUploadedInstanceText,
-  parseUploadedMetaText,
   projectEnuInstanceCoordinates,
-  parseUploadedSolutionText,
   withPlanarDisplayFrame,
   payloadSidecarHref,
   relativeFromCurrent,

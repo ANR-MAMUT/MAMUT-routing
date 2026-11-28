@@ -240,3 +240,67 @@ return { unavailable: notice.unavailable, playing: notice.playing, text, closed,
         "hidden": True,
     }
     assert _browser("const animation = await open(new El('div')); return animation.unavailable === undefined;") is True
+
+
+@node
+def test_speed_is_a_slider_over_the_steps_with_the_rate_on_its_button() -> None:
+    """The speed was a dropdown of thirteen rates; it is a slider that opens above its button."""
+    result = _browser("""
+      const host = new El("div");
+      const animation = await open(host);
+      const slider = host.find("trips-speed-slider");
+      const value = host.find("trips-speed-value");
+      const before = [slider.type, slider.min, slider.max, slider.attrs["aria-orientation"], slider.value, value.textContent];
+      slider.value = "12"; slider.fire("input");
+      const fastest = [value.textContent, slider.attrs["aria-valuetext"]];
+      slider.value = "0"; slider.fire("input");
+      const slowest = [value.textContent, slider.attrs["aria-valuetext"]];
+      const ends = host.find("trips-speed-pop").children.filter((child) => child.className === "trips-speed-end").map((child) => child.textContent);
+      animation.close();
+      return { before, fastest, slowest, ends, select: Boolean(host.find("trips-speed")?.children.some((child) => child.tagName === "select")) };
+    """)
+    # Thirteen steps; the route of the fixture is short, so playback starts at the slowest rate.
+    assert result["before"] == ["range", "0", "12", "vertical", "0", "×1"]
+    assert result["fastest"] == ["×3600", "×3600"]
+    assert result["slowest"] == ["×1", "×1"]
+    assert result["ends"] == ["×3600", "×1"]
+    assert result["select"] is False
+
+
+@node
+def test_the_speed_slider_gives_up_the_focus_when_the_mouse_leaves() -> None:
+    """A click or a drag leaves the focus on the slider, and the focus also keeps it open (for the
+    keyboard): without this it stayed open after the mouse had gone."""
+    result = _browser("""
+      const host = new El("div");
+      const animation = await open(host);
+      const box = host.find("trips-speed");
+      const slider = host.find("trips-speed-slider");
+      const rate = host.find("trips-speed-value");
+      let blurs = 0;
+      slider.blur = () => { blurs += 1; };
+      rate.blur = () => {};
+      const send = (target, type, event = {}) => (target.listeners[type] || []).forEach((listener) => listener(event));
+      const mouse = { pointerType: "mouse", pointerId: 1 };
+      const steps = [];
+      // Hover, drag inside, release, then leave: the leave releases the focus.
+      send(box, "pointerenter", mouse); send(slider, "pointerdown", mouse); send(slider, "pointerup", mouse);
+      steps.push(blurs);
+      send(box, "pointerleave", mouse);
+      steps.push(blurs);
+      // A drag that ends outside: nothing while the thumb is held, the release closes it.
+      send(box, "pointerenter", mouse); send(slider, "pointerdown", mouse); send(box, "pointerleave", mouse);
+      steps.push(blurs);
+      send(slider, "pointerup", mouse);
+      steps.push(blurs);
+      // Driven from the keyboard, a mouse passing over does not take the focus away.
+      send(slider, "keydown"); send(box, "pointerenter", mouse); send(box, "pointerleave", mouse);
+      steps.push(blurs);
+      // A finger lifting is not a mouse leaving: the tap that opened the slider must not close it.
+      send(rate, "pointerdown", { pointerType: "touch" }); send(box, "pointerleave", { pointerType: "touch" });
+      steps.push(blurs);
+      animation.close();
+      return { steps, onWindow: onWindow.length };
+    """)
+    assert result["steps"] == [0, 1, 1, 2, 2, 2]
+    assert result["onWindow"] == 0

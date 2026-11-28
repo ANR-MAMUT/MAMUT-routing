@@ -110,7 +110,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 .maplibregl-ctrl-attrib.maplibregl-compact {
   background: var(--panel);
   color: var(--mut);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .maplibregl-ctrl-attrib a {
@@ -213,8 +213,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   gap: 10px;
 }
 
-.trips-controls button,
-.trips-controls select {
+.trips-controls button {
   font: inherit;
   font-size: 12px;
   color: var(--ink);
@@ -232,18 +231,76 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .trips-speed {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
 }
 
+.trips-speed-value {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The speed slider opens upward from the rate, on hover or keyboard focus. */
+.trips-speed-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 56px;
+  padding: 8px 0;
+  border-radius: 10px;
+  background: var(--s);
+  box-shadow: 0 0 0 1px var(--div), var(--shadow);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
+}
+
+/* Bridges the gap between the rate and the slider, so the pointer can travel up without closing it. */
+.trips-speed-pop::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+}
+
+.trips-speed:hover .trips-speed-pop,
+.trips-speed:focus-within .trips-speed-pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+/* A vertical range: the fastest rate at the top. */
+.trips-speed-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 20px;
+  height: 132px;
+  margin: 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
+
+.trips-speed-end {
+  font-size: 11px;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Only the scrubber stretches; the other controls keep their natural width. */
 .trips-controls > :not(.trips-scrub) {
   flex: none;
-}
-
-.trips-speed select {
-  min-width: 70px;
 }
 
 .trips-caption,
@@ -424,14 +481,14 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .wb-kicker {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
 }
 
 .wb-kicker-selected {
-  color: var(--cy);
+  color: var(--cy-text);
 }
 
 .wb-prose {
@@ -483,12 +540,6 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   gap: 10px;
 }
 
-.source-toggle {
-  display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
 /* ── Left panel content ──────────────────────────────────────────────────── */
 
 .benchmark-filter-grid {
@@ -497,18 +548,178 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   gap: 8px;
 }
 
-.benchmark-filter-grid .field:nth-child(-n + 2) {
-  grid-column: 1 / -1;
+/* Problem class and family, as two rows of toggles. */
+.wb-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.wb-sort-controls {
-  width: 100%;
+/* A list heading with its count on the right. */
+.wb-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
 }
 
-.wb-sort-controls .catalog-sort-field {
-  flex: 1;
-  min-width: 0;
+.wb-list-head .meta-line {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
+
+/* The cities of the family: a list to pick from, on the page rather than in a dropdown. */
+.wb-city-list {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 1px;
+  max-height: 176px;
+  overflow-y: auto;
+  border: 1px solid var(--div);
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.wb-city {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.wb-city:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.wb-city.active {
+  background: var(--acc-t);
+  color: var(--acc-text);
+  font-weight: 500;
+}
+
+/* The instances of the chosen city: a base instance, then its variants as buttons. */
+.wb-instance-list {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.wb-instance {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 2px;
+  border-top: 1px solid var(--div);
+}
+
+.wb-instance:first-child {
+  border-top: none;
+}
+
+.wb-instance-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-instance-head .meta-line {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.wb-instance-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.wb-instance .chip-row {
+  gap: 5px;
+}
+
+.wb-city-list .empty-state,
+.wb-instance-list .empty-state {
+  border: none;
+  padding: 10px 8px;
+  text-align: left;
+}
+
+/* Optional narrowing and ordering of the picker's list, folded by default. */
+.wb-filters {
+  border-top: 1px solid var(--div);
+  border-bottom: 1px solid var(--div);
+}
+
+.wb-filters > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 12.5px;
+  color: var(--mut);
+  cursor: pointer;
+  list-style: none;
+}
+
+.wb-filters > summary::-webkit-details-marker {
+  display: none;
+}
+
+.wb-filters > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+  flex: none;
+}
+
+.wb-filters[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.wb-filters > summary:hover {
+  color: var(--ink);
+}
+
+.wb-filter-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--acc-t);
+  color: var(--acc-text);
+}
+
+.wb-filters-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 10px;
+}
+
+.wb-filter-reset {
+  align-self: flex-start;
+}
+
 
 .wb-sort-controls .sort-direction-button {
   min-height: 30px;
@@ -535,9 +746,9 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 .wb-stats {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 4px 12px;
+  gap: 5px 12px;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .wb-stats dt {
@@ -574,7 +785,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 .selection-cost-label {
   color: var(--mut);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -592,7 +803,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .route-view-summary {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--mut);
   margin: 0;
 }
@@ -660,7 +871,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 .route-options > summary {
   cursor: pointer;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
@@ -777,13 +988,64 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 /* ── Map furniture ───────────────────────────────────────────────────────── */
 
-.map-clear-btn {
+/* The map's own actions, bottom right of the free map area: animate, clear. */
+.map-actions {
   position: absolute;
   right: calc(
     var(--wb-panel-inset) + var(--wb-right-panel-width) + var(--wb-panel-gap)
   );
   bottom: 18px;
   z-index: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The one prominent control on the map: accent outline, never a fill (Nocturne). */
+.map-animate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 16px 7px 13px;
+  border: 2px solid var(--acc);
+  border-radius: 8px;
+  color: var(--acc-text);
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 15%, transparent);
+}
+
+.map-animate-btn::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 8px solid currentColor;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+
+.map-animate-btn[aria-pressed="true"]::before {
+  width: 9px;
+  height: 9px;
+  border: none;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.map-animate-btn:hover {
+  background: color-mix(in srgb, var(--acc) 18%, var(--panel));
+}
+
+.map-animate-btn:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.map-clear-btn {
   cursor: pointer;
   font: inherit;
   font-size: 11.5px;
@@ -817,14 +1079,14 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   border-radius: 8px;
   padding: 8px 14px;
   box-shadow: 0 0 0 1px var(--div);
-  max-width: min(56vw, 720px);
+  max-width: min(64vw, 760px);
 }
 
+/* The note is read, not glanced at: it wraps instead of ending in an ellipsis. */
 .wb-footer p {
   margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .wb-footer-dot {
@@ -877,7 +1139,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
     right: var(--wb-panel-inset);
   }
 
-  .map-clear-btn {
+  .map-actions {
     right: var(--wb-panel-inset);
   }
 

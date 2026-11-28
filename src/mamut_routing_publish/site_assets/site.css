@@ -242,7 +242,7 @@ code,
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--mut);
   font-variant-numeric: tabular-nums;
   padding: 10px 24px 0;
@@ -309,6 +309,15 @@ code,
   grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
 }
 
+/* A page that is one list: no sidebar column. */
+.layout[data-shell="listing"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.layout[data-shell="listing"] #pageAside {
+  display: none;
+}
+
 .layout[data-shell="home"] {
   display: block;
   padding: 0;
@@ -350,7 +359,7 @@ code,
 .card > h2,
 .mini-card > h3,
 .mini-card > h4 {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
@@ -378,7 +387,6 @@ code,
 /* Explainers and content tiles keep readable titles (not kickers). */
 .explainer-grid .mini-card > h3,
 .family-grid .mini-card > h3,
-.problem-grid .mini-card > h3,
 .project-page .mini-card > h3,
 .project-lead h2 {
   font-size: 17px;
@@ -388,7 +396,7 @@ code,
 }
 
 .explainer-grid .mini-card h4 {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
@@ -429,7 +437,7 @@ code,
 .button-link.primary {
   background: color-mix(in srgb, var(--acc) 18%, transparent);
   border: 2px solid var(--acc);
-  color: var(--acc);
+  color: var(--acc-text);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 15%, transparent);
 }
 
@@ -439,7 +447,7 @@ code,
 }
 
 .mini-link {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--acc);
   padding: 4px 2px;
@@ -453,7 +461,7 @@ code,
 .selector-chip,
 .bks-chip {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   padding: 3px 10px;
   border-radius: 6px;
   color: var(--mut);
@@ -469,7 +477,7 @@ code,
 .selector-chip.active,
 .bks-chip.active {
   background: var(--acc-t);
-  color: var(--acc);
+  color: var(--acc-text);
   box-shadow: inset 0 0 0 1px var(--edge);
 }
 
@@ -497,32 +505,27 @@ code,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 11.5px;
   letter-spacing: 0.02em;
   padding: 3px 10px;
   border-radius: 6px;
   background: var(--acc-t);
-  color: var(--acc);
+  color: var(--acc-text);
 }
 
 .badge.alt {
   background: var(--cy-t);
-  color: var(--cy);
-}
-
-:root:not([data-theme="dark"]) {
-  --claim-green: #08663f;
-  --claim-amber: #865200;
+  color: var(--cy-text);
 }
 
 .badge.optimal {
   background: var(--gr-t);
-  color: var(--claim-green, var(--gr));
+  color: var(--gr-text);
   cursor: help;
 }
 
 .claim-badge,
-.bks-link-chip.optimal {
+.bks-cost-link.optimal {
   position: relative;
 }
 
@@ -564,7 +567,7 @@ code,
 
 .claim-flag,
 .claim-warning {
-  color: var(--claim-amber, var(--am));
+  color: var(--am-text);
 }
 
 .claim-flag {
@@ -590,53 +593,38 @@ code,
 .badge-cost,
 .stat-cost,
 .change-cost-value {
-  color: var(--gr);
+  color: var(--gr-text);
   font-weight: 500;
 }
 
-.bks-link-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-a.bks-link-chip {
+/* A BKS cost in a table: the number itself links to the BKS JSON. */
+.bks-cost {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+a.bks-cost-link {
+  border-radius: 4px;
+  text-decoration: underline transparent;
+  text-underline-offset: 3px;
+}
+
+a.bks-cost-link:hover,
+a.bks-cost-link:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+/* Says the number is a link that opens elsewhere; quiet until the row is pointed at. */
+.bks-cost-glyph {
   font-size: 11px;
-  letter-spacing: 0.02em;
-  padding: 3px 10px;
-  border-radius: 6px;
-  background: var(--acc-t);
-  color: var(--acc);
+  color: var(--mut);
+  opacity: 0.6;
 }
 
-a.bks-link-chip:hover,
-a.bks-link-chip:focus-visible {
-  background: color-mix(in srgb, var(--acc) 26%, transparent);
-  color: var(--acc);
-}
-
-a.bks-link-chip.optimal {
-  background: var(--gr-t);
-  color: var(--claim-green, var(--gr));
-}
-
-a.bks-link-chip.optimal:hover,
-a.bks-link-chip.optimal:focus-visible {
-  background: var(--claim-green, var(--gr));
-  color: var(--bg);
-}
-
-a.bks-link-chip.optimal:is(:hover, :focus-visible) .claim-flag,
-a.bks-link-chip .badge-cost {
-  color: inherit;
-}
-
-.bks-link-chip-glyph {
-  font-size: 10px;
-  opacity: 0.7;
+tr:hover .bks-cost-glyph,
+a.bks-cost-link:focus-visible .bks-cost-glyph {
+  opacity: 1;
 }
 
 /* ── Forms ───────────────────────────────────────────────────────────────── */
@@ -649,7 +637,7 @@ a.bks-link-chip .badge-cost {
 }
 
 .field > span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--mut);
 }
 
@@ -714,6 +702,110 @@ input[type="file"] {
   gap: 10px;
 }
 
+/* ── Filter controls: choice chips and the two-thumb size slider ──────────── */
+
+/* A row of toggles or a slider needs the full width of the filter grid. */
+.chip-filter,
+.range-filter {
+  grid-column: 1 / -1;
+}
+
+.chip-filter .chip-row {
+  gap: 5px;
+}
+
+.chip-count {
+  font-size: 11px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.range-filter output {
+  margin-left: 4px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two range inputs laid over one track. The inputs themselves let clicks
+   through; only their thumbs take the pointer, so either can be grabbed. */
+.range-slider {
+  position: relative;
+  height: 24px;
+}
+
+.range-slider::before,
+.range-slider-fill {
+  content: "";
+  position: absolute;
+  top: 10px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.range-slider::before {
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+
+.range-slider-fill {
+  background: var(--acc);
+}
+
+.range-slider input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.range-slider input[type="range"]::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.range-slider input[type="range"]::-moz-range-track {
+  background: transparent;
+}
+
+.range-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--acc);
+  background: var(--s);
+  cursor: grab;
+}
+
+.range-slider input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--acc);
+  background: var(--s);
+  cursor: grab;
+}
+
+.range-slider input[type="range"]:focus-visible {
+  outline: none;
+}
+
+.range-slider input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 35%, transparent);
+}
+
+.range-slider input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 35%, transparent);
+}
+
 .catalog-filter-footer {
   display: flex;
   align-items: end;
@@ -755,8 +847,29 @@ input[type="file"] {
   background: var(--acc-t);
 }
 
-.collection-filter-reset {
-  align-self: flex-start;
+/* The count of matches and the reset share the last line of the filter card. */
+.collection-filter-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Sub-listings of a family as a wrap of links; a long one scrolls in place. */
+.subroute-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.subroute-chips.scroll {
+  max-height: 8.4em;
+  overflow-y: auto;
+}
+
+.subroute-chips .selector-chip:hover {
+  color: var(--acc-text);
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 
 .checkbox-field {
@@ -774,7 +887,7 @@ input[type="file"] {
 }
 
 .field-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--mut);
 }
 
@@ -793,7 +906,7 @@ table {
 
 th {
   text-align: left;
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--mut);
@@ -858,8 +971,86 @@ tbody tr:hover {
   text-underline-offset: 3px;
 }
 
+/* Instance tables: numbers are right-aligned in columns of their own, so a
+   column of costs lines up digit under digit. */
+.instance-table th,
+.instance-table td {
+  padding: 8px;
+  vertical-align: top;
+}
+
+.instance-table th {
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.instance-table .table-cell-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The route count sits in the middle of its column, between the names on the
+   left and the costs against the right edge. */
+.instance-table .table-cell-routes {
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.instance-table td.table-cell-routes {
+  font-size: 13.5px;
+}
+
+.instance-table .table-cell-nowrap {
+  white-space: nowrap;
+}
+
+.instance-table td.table-cell-num {
+  font-size: 13.5px;
+}
+
+.bks-line {
+  min-height: 1.55em;
+}
+
+.instance-table .inline-actions {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.instance-table .mini-link {
+  padding: 0;
+}
+
+/* The spelled-out half of a coded value (C · clustered). */
+.cell-gloss {
+  color: var(--mut);
+}
+
+.table-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 0 10px 10px;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.table-caption > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-caption a.badge:hover,
+.table-caption a.badge:focus-visible {
+  background: color-mix(in srgb, var(--acc) 26%, transparent);
+}
+
 .grouped-instance-table tr.group-header td.group-header-cell {
-  padding: 12px 8px 5px;
+  padding: 14px 10px 5px;
   font-weight: 500;
 }
 
@@ -868,15 +1059,112 @@ tbody tr:hover {
   color: var(--ink);
 }
 
-.grouped-instance-table tr.group-sub td.indent {
-  width: 1.4rem;
+.grouped-instance-table .group-meta {
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--mut);
-  text-align: center;
-  user-select: none;
+}
+
+/* A flat table whose left columns fit in its left half (site.js checks): the
+   route count takes the middle tenth and the cost the right 45%, which puts the
+   count on the table's centre line. */
+.instance-table.routes-centred .table-cell-routes {
+  width: 10%;
+}
+
+.instance-table.routes-centred .table-cell-num:last-child {
+  width: 45%;
+}
+
+/* Variants are indented under their base instance. The table spans the column:
+   the variant takes the left two fifths, the cost the right two fifths, which
+   puts the route count on the centre line. */
+.grouped-instance-table .variant-cell {
+  padding-left: 26px;
+  width: 40%;
+}
+
+.grouped-instance-table .table-cell-num {
+  width: 40%;
 }
 
 .catalog-results {
   margin-top: 14px;
+}
+
+.card-title {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.clamped-prose {
+  font-size: 13px;
+  max-height: 8.6em;
+  overflow: hidden;
+}
+
+/* Faded at the bottom only while some of the text is out of sight. */
+.clamped-prose.cut {
+  mask-image: linear-gradient(to bottom, #000 62%, transparent);
+}
+
+.clamped-prose.expanded {
+  max-height: none;
+}
+
+/* ── Family page: a left column that fits the window ─────────────────────── */
+
+/* The column stays on screen while the table scrolls (the inspector on the right
+   already does), within the height site.js measures for it (--aside-max). Its
+   cards keep their height except the description, which takes what is left: a
+   few lines in a short window, the whole text in a tall one. If the window is
+   too short even for that, the column scrolls on its own. */
+@media (min-width: 1181px) {
+  .panel.aside-fit {
+    position: sticky;
+    top: 16px;
+    max-height: var(--aside-max, calc(100dvh - 32px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .panel.aside-fit > .card {
+    flex: none;
+  }
+
+  /* A flex item does not shrink below its content by default, and the content
+     here is the whole text: the explicit minimum (heading, two lines, the
+     links) is what lets it give way. */
+  .panel.aside-fit > .description-card {
+    flex: 0 1 auto;
+    min-height: 9.4rem;
+    overflow: hidden;
+  }
+
+  .aside-fit .description-card > h2,
+  .aside-fit .description-card > .inline-actions {
+    flex: none;
+  }
+
+  .aside-fit .description-card .clamped-prose {
+    flex: 0 1 auto;
+    min-height: 3.1em;
+    max-height: none;
+  }
+
+  .panel.aside-fit > .description-card:has(.clamped-prose.expanded),
+  .aside-fit .description-card .clamped-prose.expanded {
+    flex: none;
+  }
+}
+
+.clamped-prose > * + * {
+  margin-top: 0.6em;
 }
 
 /* ── Stat grids / lists ──────────────────────────────────────────────────── */
@@ -886,7 +1174,7 @@ tbody tr:hover {
   grid-template-columns: auto 1fr;
   gap: 5px 14px;
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .stat-grid dt {
@@ -906,7 +1194,7 @@ tbody tr:hover {
   padding: 0;
   display: grid;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .artifact-list a,
@@ -922,7 +1210,7 @@ tbody tr:hover {
 
 .meta-line,
 .route-note {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--mut);
 }
 
@@ -938,7 +1226,7 @@ tbody tr:hover {
 }
 
 .empty-state {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--mut);
   border: 1px dashed var(--div);
   border-radius: 8px;
@@ -964,10 +1252,10 @@ tbody tr:hover {
 }
 
 .home-kicker {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--cor);
+  color: var(--cor-text);
   margin-bottom: 14px;
 }
 
@@ -1022,7 +1310,7 @@ tbody tr:hover {
 
 .home-stat span {
   display: block;
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
@@ -1064,7 +1352,7 @@ tbody tr:hover {
 }
 
 .home-preview-kicker {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--acc);
@@ -1208,27 +1496,27 @@ tbody tr:hover {
 
 .tag-acc {
   background: var(--acc-t);
-  color: var(--acc);
+  color: var(--acc-text);
 }
 
 .tag-cy {
   background: var(--cy-t);
-  color: var(--cy);
+  color: var(--cy-text);
 }
 
 .tag-gr {
   background: var(--gr-t);
-  color: var(--gr);
+  color: var(--gr-text);
 }
 
 .tag-am {
   background: var(--am-t);
-  color: var(--am);
+  color: var(--am-text);
 }
 
 .tag-cor {
   background: var(--cor-t);
-  color: var(--cor);
+  color: var(--cor-text);
 }
 
 .home-foot {
@@ -1253,7 +1541,6 @@ tbody tr:hover {
 
 /* ── Problem / family / explainer grids ─────────────────────────────────── */
 
-.problem-grid,
 .family-grid,
 .summary-grid,
 .detail-grid,
@@ -1264,9 +1551,653 @@ tbody tr:hover {
   gap: 12px;
 }
 
-.family-grid > .mini-card > .inline-actions,
-.problem-grid > .mini-card > .inline-actions {
+.family-grid > .mini-card > .inline-actions {
   margin-top: auto;
+}
+
+.card-subtitle {
+  font-size: 13px;
+  color: var(--mut);
+}
+
+/* ── Row lists: families of a problem page, problem classes of the index ─── */
+
+/* One grid for the whole list, so every row's columns line up (subgrid). */
+.listing-table {
+  display: grid;
+  column-gap: 32px;
+  max-width: 1240px;
+}
+
+.family-listing {
+  grid-template-columns: minmax(0, 1fr) 240px auto auto 16px;
+  margin-top: 20px;
+}
+
+.family-listing.with-metrics {
+  grid-template-columns: minmax(0, 1fr) 240px auto auto auto 16px;
+}
+
+.problem-listing {
+  grid-template-columns: minmax(0, 1fr) auto auto auto 16px;
+}
+
+.problem-listing.with-features {
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto auto 16px;
+}
+
+.listing-row {
+  position: relative;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 14px 12px;
+  border-top: 1px solid var(--div);
+  font-size: 13px;
+}
+
+.listing-row:last-child {
+  border-bottom: 1px solid var(--div);
+}
+
+.listing-row-head {
+  padding-block: 0 8px;
+  border-top: none;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+
+.family-scale-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-row:not(.listing-row-head):hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.listing-row:has(.listing-name:focus-visible) {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.listing-cell-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.listing-name {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.listing-name:focus-visible {
+  outline: none;
+}
+
+/* The name is the row's link: its hit area is the whole row. */
+.listing-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.listing-summary {
+  max-width: 82ch;
+  color: var(--mut);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+/* Links inside the summary stay clickable above the stretched row link. */
+.listing-summary a {
+  position: relative;
+  z-index: 1;
+  color: var(--acc);
+}
+
+.range-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.range-track > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--acc);
+}
+
+.family-range-text {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-cell-num {
+  text-align: right;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-row-head .listing-cell-num {
+  font-size: inherit;
+}
+
+.listing-note {
+  font-size: 12px;
+  color: var(--mut);
+}
+
+/* Units are in the column heads on a wide screen; they are still read aloud. */
+.listing-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.listing-chevron {
+  color: var(--mut);
+}
+
+.listing-row:hover .listing-chevron {
+  color: var(--acc);
+}
+
+/* A yes/no column of the problem list. */
+.listing-cell-mark {
+  text-align: center;
+}
+
+.listing-mark {
+  font-size: 15px;
+  color: var(--acc-text);
+}
+
+/* ── Benchmarks index: search, sections, family matrix ────────────────────── */
+
+.catalog-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 1240px;
+  margin-top: 16px;
+}
+
+.catalog-search input[type="search"] {
+  flex: 1;
+  min-width: 200px;
+  min-height: 38px;
+  font-size: 14px;
+}
+
+.catalog-search + .catalog-filter-card {
+  margin-top: 16px;
+}
+
+.listing-section {
+  margin-top: 28px;
+  max-width: 1240px;
+}
+
+.listing-heading {
+  margin: 0 0 10px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mut);
+  font-weight: 500;
+}
+
+.listing-heading + .meta-line {
+  margin: -4px 0 10px;
+}
+
+/* Narrower than the page, so it sits in the middle of it rather than against
+   the left edge with the right half empty. */
+.family-matrix {
+  width: auto;
+  min-width: min(100%, 620px);
+  margin-inline: auto;
+}
+
+.family-matrix th,
+.family-matrix td {
+  padding: 7px 14px;
+}
+
+.family-matrix .matrix-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.family-matrix thead a,
+.family-matrix td a {
+  color: var(--acc);
+}
+
+.family-matrix thead a:hover,
+.family-matrix td a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Family names are row heads, not column kickers. */
+.family-matrix tbody th {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.family-matrix .matrix-empty,
+.family-matrix .matrix-total {
+  color: var(--mut);
+}
+
+.catalog-more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 8px 0;
+}
+
+.record-title-gloss {
+  margin-left: 6px;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--mut);
+}
+
+@media (max-width: 900px) {
+  .listing-table.family-listing,
+  .listing-table.problem-listing {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 16px;
+  }
+
+  .listing-cell-mark {
+    text-align: left;
+  }
+
+  /* A problem row's facts are short phrases of uneven length: they flow and wrap
+     rather than sit in two columns. */
+  .listing-table.problem-listing {
+    display: block;
+  }
+
+  .problem-listing .listing-row:not(.listing-row-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 18px;
+  }
+
+  .problem-listing .listing-cell-main {
+    flex-basis: 100%;
+  }
+
+  .family-matrix th,
+  .family-matrix td {
+    padding: 7px 8px;
+  }
+
+  .catalog-search {
+    flex-wrap: wrap;
+  }
+
+  .listing-row {
+    row-gap: 10px;
+    align-items: start;
+  }
+
+  /* Stacked, a dash for "no metric variants" has no column head to explain it. */
+  .listing-row-head,
+  .listing-chevron,
+  .listing-cell-empty {
+    display: none;
+  }
+
+  .listing-cell-main,
+  .family-cell-range {
+    grid-column: 1 / -1;
+  }
+
+  .listing-cell-num {
+    text-align: left;
+    font-size: 13px;
+  }
+
+  .listing-unit {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
+
+.count-line {
+  font-size: 13px;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.count-line > span {
+  white-space: nowrap;
+}
+
+/* The objective, route count and cost of the displayed BKS: the page's headline figure. */
+.viewer-stage .viewer-toolbar .badge {
+  font-size: 13px;
+  padding: 4px 12px;
+}
+
+/* ── Instance record: the interactive drawing ───────────────────────────── */
+
+.viewer-toolbar-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 14px;
+}
+
+.viewer-interactive {
+  position: relative;
+}
+
+.viewer-interactive > svg {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.viewer-interactive.panning > svg {
+  cursor: grabbing;
+}
+
+/* At full view a finger on the drawing scrolls the page. Once zoomed in, the
+   drawing takes the gesture in both directions: there is no other way to bring
+   what is above or below into view on a touch screen. */
+.viewer-interactive.zoomed > svg {
+  touch-action: none;
+}
+
+.viewer-interactive > svg:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
+/* A marker keeps its size on screen: drawn for the whole view, it shrinks with
+   the view (site.js sets --node-scale to the fraction of the drawing shown). */
+.viewer-interactive .viewer-node > * {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(var(--node-scale, 1));
+}
+
+.viewer-interactive .viewer-node,
+.viewer-interactive .arc-hit {
+  cursor: pointer;
+}
+
+.viewer-interactive .viewer-node:hover > *,
+.viewer-interactive .viewer-node.viewer-selected > * {
+  transform: scale(calc(var(--node-scale, 1) * 1.7));
+  opacity: 1;
+}
+
+.viewer-interactive .viewer-node.viewer-selected > * {
+  stroke: var(--ink);
+  stroke-width: 1.6px;
+  paint-order: stroke;
+}
+
+/* The arc under the pointer, and the selected one, show as a halo along the leg. */
+.viewer-interactive .arc-hit:hover {
+  stroke: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.viewer-interactive .arc-hit.viewer-selected {
+  stroke: color-mix(in srgb, var(--ink) 38%, transparent);
+}
+
+.viewer-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 4px;
+}
+
+.viewer-controls button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--div);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.viewer-controls button[data-view-zoom="reset"] {
+  font-size: 12px;
+}
+
+.viewer-controls button:hover:not(:disabled) {
+  color: var(--acc-text);
+  border-color: var(--edge);
+}
+
+.viewer-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.viewer-tooltip {
+  position: absolute;
+  z-index: 5;
+  max-width: 280px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--s);
+  border: 1px solid var(--div);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.viewer-feature-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.viewer-feature-rows {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-feature-rows dt {
+  color: var(--mut);
+}
+
+.viewer-feature-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* In the pinned details each fact is a label and its value on one line, in as
+   many columns as the card is wide. */
+.viewer-details .viewer-feature-rows {
+  display: block;
+  columns: 280px auto;
+  column-gap: 32px;
+  font-size: 13px;
+}
+
+.viewer-details .viewer-feature-rows dt {
+  float: left;
+  clear: left;
+  margin-right: 10px;
+}
+
+.viewer-details .viewer-feature-rows dd {
+  break-inside: avoid;
+  margin-bottom: 4px;
+}
+
+.viewer-details-head,
+.gantt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.viewer-details-head h3,
+.gantt-head h3 {
+  margin: 0;
+}
+
+.viewer-details-head {
+  margin-bottom: 8px;
+}
+
+.gantt-head {
+  margin-bottom: 10px;
+}
+
+/* ── Instance record: the route Gantt chart ─────────────────────────────── */
+
+.gantt-frame {
+  position: relative;
+}
+
+.route-gantt {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--svg);
+  border-radius: 12px;
+}
+
+.gantt-label,
+.gantt-tick {
+  font-size: 11px;
+  fill: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.gantt-grid {
+  stroke: var(--div);
+  stroke-width: 1px;
+}
+
+.gantt-travel {
+  stroke-width: 2px;
+  stroke-opacity: 0.45;
+}
+
+.gantt-wait {
+  fill-opacity: 0.32;
+}
+
+.gantt-stop {
+  cursor: pointer;
+}
+
+.gantt-stop:hover .gantt-service,
+.gantt-stop.viewer-selected .gantt-service {
+  stroke: var(--ink);
+  stroke-width: 1.4px;
+}
+
+.gantt-window {
+  fill: color-mix(in srgb, var(--ink) 16%, transparent);
+  pointer-events: none;
+}
+
+.gantt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.gantt-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gantt-key {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--route-0);
+}
+
+.gantt-key-wait {
+  height: 6px;
+  opacity: 0.32;
+}
+
+.gantt-key-travel {
+  height: 2px;
+  opacity: 0.45;
+}
+
+.gantt-key-window {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+/* Record heading of an instance page. */
+.record-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.record-title {
+  margin: 0;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+
+.record-sub {
+  font-size: 13px;
+  color: var(--mut);
 }
 
 /* ── Viewer / instance page ──────────────────────────────────────────────── */
@@ -1319,20 +2250,6 @@ tbody tr:hover {
   min-width: 0;
 }
 
-.route-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--mut);
-}
-
 .legend-swatch {
   width: 9px;
   height: 9px;
@@ -1360,7 +2277,7 @@ tbody tr:hover {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   padding: 4px;
   border-radius: 6px;
 }
@@ -1416,6 +2333,29 @@ tbody tr:hover {
   align-items: start;
 }
 
+/* A family page uses the whole window: the sidebar and the inspector keep their
+   widths and the instance list between them takes the rest. The breadcrumb
+   line above follows, so the three columns stay under its two ends. */
+.layout:has(.catalog-with-inspector),
+body:has(.catalog-with-inspector) .breadcrumbs {
+  max-width: none;
+}
+
+/* On a wide window the two side columns take a share of the surplus: the
+   filters wrap less and the route preview grows, while a row's name and cost
+   stay within reach of each other. They never go below their sizes on a laptop
+   (340px and 372px), where the instance list has no width to spare, and stop
+   at 420px and 500px. The media query keeps the one-column layout below it. */
+@media (min-width: 1181px) {
+  .layout:has(.catalog-with-inspector) {
+    grid-template-columns: clamp(340px, 20vw, 420px) minmax(0, 1fr);
+  }
+
+  .catalog-with-inspector {
+    grid-template-columns: minmax(0, 1fr) clamp(372px, 23vw, 500px);
+  }
+}
+
 .catalog-table-col {
   min-width: 0;
 }
@@ -1437,10 +2377,10 @@ tbody tr:hover {
 }
 
 .inspector-kicker {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--cy);
+  color: var(--cy-text);
 }
 
 .inspector-title-row {
@@ -1474,41 +2414,37 @@ tbody tr:hover {
   border-radius: 6px;
 }
 
-.inspector-stats {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.inspector-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.inspector-stats span {
-  display: block;
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--mut);
-}
-
-.inspector-stats strong {
-  display: block;
-  font-size: 16px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  margin-top: 1px;
-  overflow-wrap: anywhere;
+.inspector-pane .stat-grid {
+  grid-template-columns: 92px 1fr;
+  gap: 7px 14px;
+  align-items: baseline;
 }
 
 .inspector-cost {
-  color: var(--gr);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--gr-text);
+  font-variant-numeric: tabular-nums;
 }
 
-.inspector-prov {
-  display: grid;
-  grid-template-columns: 74px 1fr;
-  gap: 5px 12px;
-  font-size: 11.5px;
+.inspector-downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
-.inspector-prov span:nth-child(odd) {
+.inspector-downloads > h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--mut);
 }
 
@@ -1529,7 +2465,7 @@ tbody tr:hover {
 .download-chip {
   display: inline-flex;
   align-items: center;
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 5px 10px;
   border-radius: 8px;
   border: 1px solid var(--acc);
@@ -1544,17 +2480,13 @@ tbody tr:hover {
 button.download-chip {
   background: transparent;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
 button.download-chip[disabled] {
   opacity: 0.6;
   cursor: progress;
-}
-
-.inspector-hint {
-  padding: 12px 8px 0;
 }
 
 tr.inspector-row {
@@ -1671,12 +2603,12 @@ tbody tr.inspector-selected:hover {
 }
 
 .timeline-initial-tag {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.02em;
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--am-t);
-  color: var(--am);
+  color: var(--am-text);
 }
 
 .initial-banner {
@@ -1714,19 +2646,19 @@ tbody tr.inspector-selected:hover {
 }
 
 .change-add {
-  color: var(--gr);
+  color: var(--gr-text);
 }
 
 .change-remove {
-  color: var(--cor);
+  color: var(--cor-text);
 }
 
 .change-improve .change-delta {
-  color: var(--gr);
+  color: var(--gr-text);
 }
 
 .change-regress .change-delta {
-  color: var(--cor);
+  color: var(--cor-text);
 }
 
 .change-reprice .change-delta {
@@ -1778,7 +2710,7 @@ tbody tr.inspector-selected:hover {
 }
 
 .project-fact span {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--mut);
@@ -1835,7 +2767,7 @@ tbody tr.inspector-selected:hover {
 }
 
 .project-logo-card .project-logo-caption {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #4b4b60;
   text-align: center;
 }

@@ -14,7 +14,7 @@ The website is a static tree built from the benchmark repository; it has no comp
 | instance page | Instance descriptors, the BKS routes on a map (road-following geometry where cached), artifact downloads (`.vrp.json`, BKS, sidecars, `.vrp ↓`), objective and checker report. |
 | `/objectives/` | The four objective functions and how the checker prices each. |
 | `/history/` | Publication history: every snapshot with families/instances/BKS added, removed, improved or regressed. |
-| `/workbench/` | Upload your own `.vrp.json` + solution and visualise it (straight lines); the generation tabs moved to the local tools. |
+| `/workbench/` | Open a published geographic instance on a map, with its BKS routes and their animation; generation and solving moved to the local tools. |
 | `/project/` | Authors, funding, citing, glossary, FAQ, legal mentions (the same texts as the [About](../about/index.md) pages here). |
 
 ## The local workbench GUI
@@ -29,6 +29,11 @@ mamut-tools gui stop
 mamut-tools gui run          # foreground, for development (default port 8788)
 ```
 
+The Visualize tab's **Benchmarks** source lists the static Mamut2026 and Poryos2026 instances of the `benchmarks/`
+folder (found from `--benchmarks-dir`, `MAMUT_ROUTING_BENCHMARKS_ROOT`, or a checkout at or above the current
+directory): select one to draw its published BKS, and import a solution of your own to have the reference checker
+validate it, store it in the workspace and show its gap to the BKS. The benchmarks folder is never written to.
+
 The workspace directory (`--output-dir`, `MAMUT_TOOLS_WORKSPACE`, `<repo>/.cache/mamut-tools` or
 `~/.cache/mamut-tools`, in that order) holds `osmdata/`, `instances/`, `solutions/<instance-id>/` and
 `state/{gui.json,preferences.json,jobs/,logs/}`. Long operations are durable jobs with logs; solver runs are
@@ -36,7 +41,7 @@ checker-validated, kept across restarts and comparable. Each run records the sha
 validated on: after the instance is regenerated with **Replace existing** (without it, a different configuration
 that yields the same name is saved as `<name>-2`), its old runs are flagged stale, hidden from rendering and
 comparison, and no longer counted. Set `MAMUT_BASEMAP_API_KEY` for the CARTO vector basemaps (the key is visible
-to the browser by design). **Animate**, next to a displayed run's route list, plays its vehicles on the map with the
+to the browser by design). **Animate**, on the map beside **Clear map**, plays its vehicles on the map with the
 checker's timing on the free-flow `fastest` arc costs (a run those times cannot clock, such as one solved on another
 metric that misses a window under them, plays at constant speed, and the bar says so); the public workbench offers
 the same for published BKS.
