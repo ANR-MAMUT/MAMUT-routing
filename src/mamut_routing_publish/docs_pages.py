@@ -49,6 +49,7 @@ PROJECT_PAGE_DOC_PATHS = {
     "glossary": "benchmarks/glossary.md",
     "authors": "about/authors.md",
     "funding": "about/funding.md",
+    "partners": "about/partners.md",
     "related-projects": "about/related-projects.md",
     "legal-mentions": "about/legal-mentions.md",
 }
