@@ -25,10 +25,12 @@ COPIES = {
 HARNESS = r"""
 const fs = require("fs");
 const store = new Map();
+let writes = 0;
 const listeners = {};
 const window = {
   innerWidth: 1440,
-  localStorage: { getItem: (key) => (store.has(key) ? store.get(key) : null), setItem: (key, value) => store.set(key, value) },
+  // Writes by the controller are counted apart from the ones the harness makes to set up a case.
+  localStorage: { getItem: (key) => (store.has(key) ? store.get(key) : null), setItem: (key, value) => { writes += 1; store.set(key, value); } },
   addEventListener: (type, handler) => { (listeners[type] ||= []).push(handler); },
   requestAnimationFrame: (callback) => callback(),
   setTimeout: (callback) => { callback(); return 0; },
@@ -47,7 +49,6 @@ const stage = {
 const press = (key) => splitterHandlers.keydown({ key, shiftKey: false, preventDefault: () => {} });
 new Function("window", fs.readFileSync(process.argv[1], "utf8"))(window);
 const layout = window.MamutLayout;
-const persisted = [];
 const resizeTo = (width) => { window.innerWidth = width; (listeners.resize || []).forEach((handler) => handler()); };
 const widths = () => [painted["--wb-left-panel-width"], painted["--wb-right-panel-width"]];
 const saved = () => JSON.parse(store.get(layout.STORAGE_KEY) || "null");
@@ -55,12 +56,13 @@ const out = {};
 
 // Widths chosen in a wide window.
 store.set(layout.STORAGE_KEY, JSON.stringify({ leftWidth: 414, rightWidth: 373 }));
-const controller = layout.initLayout({ stage, onPersist: (state) => persisted.push(state) });
+const controller = layout.initLayout({ stage });
 out.wide = widths();
+const writesBefore = writes;
 resizeTo(820);
 out.narrow = widths();
 out.savedWhileNarrow = saved();
-out.persistedWhileNarrow = persisted.length;
+out.writesWhileNarrow = writes - writesBefore;
 resizeTo(1440);
 out.wideAgain = widths();
 out.stateAfter = [controller.state.leftWidth, controller.state.rightWidth];
@@ -78,8 +80,9 @@ controller.setWidth("left", 414);
 
 // A gesture in the small window is a choice, and is saved as made.
 resizeTo(820);
+const writesBeforeGesture = writes;
 controller.setWidth("left", 300);
-out.gesture = { painted: widths(), saved: saved() };
+out.gesture = { painted: widths(), saved: saved(), writes: writes - writesBeforeGesture };
 controller.setCollapsed("right", true);
 out.collapsed = { painted: widths(), saved: saved() };
 
@@ -110,7 +113,7 @@ def test_a_small_window_narrows_the_panels_without_saving_it(copy: str) -> None:
     # 40% of an 820 px window is 328 px: that is what is drawn, and nothing is written.
     assert out["narrow"] == ["328px", "328px"]
     assert out["savedWhileNarrow"] == {"leftWidth": 414, "rightWidth": 373}
-    assert out["persistedWhileNarrow"] == 0
+    assert out["writesWhileNarrow"] == 0
     # The window grows back and so do the panels.
     assert out["wideAgain"] == ["414px", "373px"] and out["stateAfter"] == [414, 373]
 
@@ -123,6 +126,8 @@ def test_a_small_window_narrows_the_panels_without_saving_it(copy: str) -> None:
     # Dragging a splitter in the small window saves that width, and leaves the other panel's alone.
     assert out["gesture"]["painted"] == ["300px", "328px"]
     assert out["gesture"]["saved"]["leftWidth"] == 300 and out["gesture"]["saved"]["rightWidth"] == 373
+    # The write counter sees the controller's writes, so a resize writing anything would show up above.
+    assert out["gesture"]["writes"] == 1
     # So does collapsing a panel: the other panel's chosen width is not replaced by its narrowed one.
     assert out["collapsed"]["painted"] == ["300px", "44px"]
     assert out["collapsed"]["saved"] == {"leftWidth": 300, "rightWidth": 373, "leftCollapsed": False, "rightCollapsed": True}

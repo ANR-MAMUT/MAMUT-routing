@@ -375,7 +375,7 @@ def _render_workbench_shell_html(
                     <div id="benchmarkCityList" class="wb-city-list" role="listbox" aria-label="Cities"></div>
                     <div class="wb-list-head"><span id="benchmarkInstanceHead" class="wb-kicker">Instances</span><span id="benchmarkMatchCount" class="meta-line"></span></div>
                     <div id="benchmarkInstanceList" class="wb-instance-list"></div>
-                    <p id="benchmarkStatus" class="meta-line">                    <p id="benchmarkStatus" class="meta-line">Choose a city, then one of its instances.</p>
+                    <p id="benchmarkStatus" class="meta-line" role="status">Choose a city, then one of its instances.</p>
                     <label id="objectiveField" class="field" hidden>
                         <span>Objective overlay</span>
                         <select id="benchmarkObjectiveSelect"></select>

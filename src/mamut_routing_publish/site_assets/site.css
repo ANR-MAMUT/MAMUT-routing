@@ -240,8 +240,9 @@ code,
 
 .breadcrumbs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: 13px;
   color: var(--mut);
   font-variant-numeric: tabular-nums;
@@ -253,6 +254,13 @@ code,
 
 .breadcrumbs:empty {
   display: none;
+}
+
+/* A deep record path wraps on a phone, and a long instance name breaks rather
+   than widen the page. */
+.breadcrumbs a {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .breadcrumbs a:hover {
@@ -730,14 +738,14 @@ input[type="file"] {
    through; only their thumbs take the pointer, so either can be grabbed. */
 .range-slider {
   position: relative;
-  height: 24px;
+  height: 28px;
 }
 
 .range-slider::before,
 .range-slider-fill {
   content: "";
   position: absolute;
-  top: 10px;
+  top: 12px;
   height: 4px;
   border-radius: 2px;
 }
@@ -756,7 +764,7 @@ input[type="file"] {
   position: absolute;
   inset: 0;
   width: 100%;
-  height: 24px;
+  height: 28px;
   margin: 0;
   -webkit-appearance: none;
   appearance: none;
@@ -776,18 +784,21 @@ input[type="file"] {
   -webkit-appearance: none;
   appearance: none;
   pointer-events: auto;
-  width: 16px;
-  height: 16px;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid var(--acc);
   background: var(--s);
   cursor: grab;
 }
 
+/* Both engines draw a 24 px thumb, the smallest target WCAG 2.2 accepts. */
 .range-slider input[type="range"]::-moz-range-thumb {
   pointer-events: auto;
-  width: 12px;
-  height: 12px;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid var(--acc);
   background: var(--s);
@@ -1962,13 +1973,25 @@ tbody tr:hover {
   cursor: pointer;
 }
 
-.viewer-interactive .viewer-node:hover > *,
-.viewer-interactive .viewer-node.viewer-selected > * {
+/* The wide target of a marker is for fingers only. Under a mouse it would hide
+   the arcs around a customer of a dense instance. */
+.viewer-interactive .node-hit {
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .viewer-interactive .node-hit {
+    pointer-events: all;
+  }
+}
+
+.viewer-interactive .viewer-node:hover > :not(.node-hit),
+.viewer-interactive .viewer-node.viewer-selected > :not(.node-hit) {
   transform: scale(calc(var(--node-scale, 1) * 1.7));
   opacity: 1;
 }
 
-.viewer-interactive .viewer-node.viewer-selected > * {
+.viewer-interactive .viewer-node.viewer-selected > :not(.node-hit) {
   stroke: var(--ink);
   stroke-width: 1.6px;
   paint-order: stroke;
@@ -2102,18 +2125,34 @@ tbody tr:hover {
   position: relative;
 }
 
+/* The chart is drawn 860 units wide with 11-unit labels. Below that width it
+   scrolls sideways instead of shrinking, so its labels stay 11 px and its bars
+   stay wide enough to point at. */
+.gantt-scroll {
+  overflow-x: auto;
+  border-radius: 12px;
+}
+
+.gantt-scroll:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+
 .route-gantt {
   display: block;
   width: 100%;
+  min-width: 860px;
   height: auto;
   background: var(--svg);
   border-radius: 12px;
 }
 
+/* --mut reads 4.35:1 on --svg in the light theme. This mix reads 5.6:1 there
+   and 8.4:1 in the dark theme. */
 .gantt-label,
 .gantt-tick {
   font-size: 11px;
-  fill: var(--mut);
+  fill: color-mix(in srgb, var(--ink) 70%, var(--svg));
   font-variant-numeric: tabular-nums;
 }
 
