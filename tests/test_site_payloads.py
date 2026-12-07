@@ -513,6 +513,8 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
         < workbench_html.index("webapp/workbench.js")
     )
     assert 'id="tripsBar" class="trips-bar-host" hidden' in workbench_html
+    assert '<div class="map-feedback">' in workbench_html
+    assert workbench_html.index('class="map-feedback"') < workbench_html.index('id="toast"') < workbench_html.index('id="tripsBar"')
     # No basemap key was given: the page must not carry the attribute at all.
     assert "data-basemap-api-key" not in workbench_html
     assert "unpkg.com" not in workbench_html
