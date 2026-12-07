@@ -46,6 +46,8 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   --wb-rail-width: 44px;
   /* The map buttons have this fixed height, so that the playback bar can be placed above them by calc() instead of by a guess (see .trips-bar-host). */
   --wb-map-action-height: 34px;
+  /* Leave room below the buttons for the 24 px attribution control and its 10 px margin. */
+  --wb-map-action-bottom: 42px;
 }
 
 .wb-stage {
@@ -181,14 +183,24 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   margin-right: calc(var(--wb-panel-inset) + var(--wb-right-panel-width) + var(--wb-panel-gap));
 }
 
-/* Route animation bar (mamut-trips.js), centred between the floating panels. */
-.trips-bar-host {
+.wb-stage .maplibregl-ctrl-bottom-right {
+  right: calc(var(--wb-panel-inset) + var(--wb-right-panel-width));
+}
+
+/* Keep status feedback above the playback controls, including when either wraps. */
+.map-feedback {
   position: absolute;
   left: calc(var(--wb-panel-inset) + var(--wb-left-panel-width) + var(--wb-panel-gap));
   right: calc(var(--wb-panel-inset) + var(--wb-right-panel-width) + var(--wb-panel-gap));
-  /* Above the map buttons (.map-actions, bottom: 18px), which share this strip. */
-  bottom: calc(18px + var(--wb-map-action-height) + 8px);
+  bottom: calc(var(--wb-map-action-bottom) + var(--wb-map-action-height) + 8px);
   z-index: 550;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trips-bar-host {
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -201,6 +213,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 .trips-bar,
 .trips-bar-host > .trips-note {
   pointer-events: auto;
+  min-width: 0;
   max-width: 760px;
   width: 100%;
   padding: 8px 12px;
@@ -212,6 +225,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 .trips-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -322,7 +336,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .trips-scrub {
-  flex: 1 1 auto;
+  flex: 1 1 80px;
   min-width: 80px;
   accent-color: var(--acc);
 }
@@ -1018,7 +1032,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   right: calc(
     var(--wb-panel-inset) + var(--wb-right-panel-width) + var(--wb-panel-gap)
   );
-  bottom: 18px;
+  bottom: var(--wb-map-action-bottom);
   z-index: 600;
   display: flex;
   align-items: center;
@@ -1128,11 +1142,8 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 }
 
 .toast {
-  position: absolute;
-  left: 50%;
-  bottom: 64px;
-  transform: translateX(-50%);
-  z-index: 700;
+  align-self: center;
+  overflow-wrap: anywhere;
   font-size: 12.5px;
   color: var(--ink);
   background: var(--panel);
@@ -1143,7 +1154,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   opacity: 0;
   pointer-events: none;
   transition: opacity 160ms ease;
-  max-width: min(70vw, 640px);
+  max-width: min(100%, 640px);
 }
 
 .toast.show {
@@ -1165,7 +1176,9 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
     margin-right: 10px;
   }
 
-  .trips-bar-host {
+  .wb-stage .maplibregl-ctrl-bottom-right { right: 0; }
+
+  .map-feedback {
     right: var(--wb-panel-inset);
   }
 
@@ -1210,11 +1223,9 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
     margin-left: 10px;
   }
 
-  /* Full width, but still above the map buttons. At bottom: 10px the bar lay under them, and their higher z-index hid its right end with the close button. */
-  .trips-bar-host {
+  .map-feedback {
     left: 10px;
     right: 10px;
-    bottom: calc(18px + var(--wb-map-action-height) + 8px);
   }
 
   .wb-footer {

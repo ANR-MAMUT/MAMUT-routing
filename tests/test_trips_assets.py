@@ -141,7 +141,8 @@ _BROWSER = r"""
 const fs = require("fs");
 const vm = require("vm");
 class El {
-  constructor(tag) { this.tagName = tag; this.children = []; this.listeners = {}; this.attrs = {}; this.hidden = false; }
+  constructor(tag) { this.tagName = tag; this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.hidden = false; }
+  contains(target) { return this === target || this.children.some((child) => child.contains?.(target)); }
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); return node; }
   replaceChildren(...nodes) { this.children = nodes; }

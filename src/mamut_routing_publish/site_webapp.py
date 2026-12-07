@@ -432,13 +432,15 @@ def _render_workbench_shell_html(
             </section>
         </aside>
 
-        <div id="tripsBar" class="trips-bar-host" hidden></div>
+        <div class="map-feedback">
+            <div id="toast" class="toast" role="status"></div>
+            <div id="tripsBar" class="trips-bar-host" hidden></div>
+        </div>
         <div class="map-actions">
             <button id="animateBtn" type="button" class="map-animate-btn" aria-pressed="false" hidden>Animate routes</button>
             <button id="clearBtn" type="button" class="map-clear-btn">Clear map</button>
         </div>
         <div class="wb-footer"><span class="wb-footer-dot" aria-hidden="true"></span><p id="benchmarkRenderStatus">Straight lines for classic families, published road geometry for OSM collections.</p></div>
-        <div id="toast" class="toast"></div>
     </main>
 
     <script src="{maplibre_js_href}"></script>

@@ -11,7 +11,7 @@ import pytest
 
 WORKBENCH_CSS = Path(__file__).resolve().parents[1] / "src" / "mamut_routing_publish" / "site_assets" / "workbench.css"
 
-VIEWPORTS = [(width, pointer) for width in (1440, 1000, 900, 720, 600, 380) for pointer in ("fine", "coarse")]
+VIEWPORTS = [(width, pointer) for width in (1440, 1100, 1000, 900, 720, 600, 380) for pointer in ("fine", "coarse")]
 
 
 def _blocks(css: str):
@@ -104,8 +104,22 @@ def test_the_map_buttons_stay_below_the_playback_bar(width: int, pointer: str) -
         # A fixed height on one line, so the offsets below can rely on it.
         assert _computed(button, width, pointer).get("white-space") == "nowrap"
         assert _length(button, "height", width, pointer) == _px("var(--wb-map-action-height)", width, pointer)
+    assert _computed(".trips-controls", width, pointer).get("flex-wrap") == "wrap"
     actions_top = _length(".map-actions", "bottom", width, pointer) + _px("var(--wb-map-action-height)", width, pointer)
-    assert _length(".trips-bar-host", "bottom", width, pointer) >= actions_top + 6
+    assert _length(".map-feedback", "bottom", width, pointer) >= actions_top + 6
+    assert _length(".map-actions", "bottom", width, pointer) >= 10 + 24 + 6
+    attribution_right = _length(".wb-stage .maplibregl-ctrl-bottom-right", "right", width, pointer)
+    if width > 1100:
+        assert attribution_right >= _px("calc(var(--wb-panel-inset) + var(--wb-right-panel-width))", width, pointer)
+    else:
+        assert attribution_right == 0
+
+
+def test_status_and_playback_share_a_vertical_stack() -> None:
+    css = _computed(".map-feedback", 600, "coarse")
+    assert (css["display"], css["flex-direction"]) == ("flex", "column")
+    for selector in (".toast", ".trips-bar-host"):
+        assert _computed(selector, 600, "coarse").get("position", "static") == "static"
 
 
 @pytest.mark.parametrize(("width", "pointer"), VIEWPORTS)

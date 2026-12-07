@@ -1,6 +1,4 @@
-"""The speed control of the route animation's bar, as the workbench completes it.
-
-The bar comes from mamut-trips.js, which must stay byte-identical to the tools GUI's copy. Its slider opens on hover and while the focus is inside the control. The workbench adds the disclosure state (aria-expanded on the rate button) and Escape."""
+"""Mouse and keyboard disclosure of the shared route animation speed slider."""
 
 from __future__ import annotations
 
@@ -11,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-WORKBENCH_JS = Path(__file__).resolve().parents[1] / "src" / "mamut_routing_publish" / "site_assets" / "workbench.js"
+TRIPS_JS = Path(__file__).resolve().parents[1] / "src" / "mamut_routing_publish" / "site_assets" / "mamut-trips.js"
 
 node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
 
 def _extract(name: str) -> str:
-    found = re.search(rf"^function {name}\(.*?^\}}", WORKBENCH_JS.read_text(encoding="utf-8"), re.S | re.M)
+    found = re.search(rf"^  function {name}\(.*?^  \}}", TRIPS_JS.read_text(encoding="utf-8"), re.S | re.M)
     assert found, f"{name} not found in workbench.js"
     return found.group(0)
 
@@ -34,13 +32,11 @@ class El {
   addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
   send(type, event = {}) { (this.listeners[type] || []).forEach((listener) => listener(event)); }
   contains(node) { return node === this || this.parts.includes(node); }
-  querySelector(selector) { return this.parts.find((part) => part.selector === selector) || null; }
 }
-const box = new El("box"); box.selector = ".trips-speed";
-const rate = new El("rate"); rate.selector = ".trips-speed-value";
-const slider = new El("slider"); slider.selector = ".trips-speed-slider";
+const box = new El("box");
+const rate = new El("rate");
+const slider = new El("slider");
 box.parts = [rate, slider];
-const host = { querySelector: (selector) => (selector === ".trips-speed" ? box : null) };
 // Focus moves as in a browser, with focusout (with the element that gains it) then focusin, both bubbling to the box.
 const focus = (target) => {
   const previous = document.activeElement;
@@ -51,10 +47,9 @@ const focus = (target) => {
 rate.focus = () => focus(rate);
 // A hidden element cannot take the focus, and the dismissed slider is hidden by the CSS.
 slider.focus = () => { if (box.dataset.dismissed !== "true") focus(slider); };
-// The shared module's own click, where the rate hands the focus to the slider.
-rate.addEventListener("click", () => slider.focus());
+
 """ + _extract("bindSpeedDisclosure") + r"""
-bindSpeedDisclosure(host);
+bindSpeedDisclosure(box, rate, slider);
 const snap = () => [rate.attrs["aria-expanded"], box.dataset.dismissed ?? null, document.activeElement?.name ?? null];
 const escape = () => { let stopped = false; box.send("keydown", { key: "Escape", preventDefault() {}, stopPropagation() { stopped = true; } }); return stopped; };
 const steps = [snap()];
@@ -63,7 +58,8 @@ slider.focus(); steps.push(snap());                   // on to the slider: still
 steps.push(escape()); steps.push(snap());             // Escape: closed, focus back on the rate
 rate.send("click"); steps.push(snap());               // Enter, Space or a tap opens it again
 focus(outside); steps.push(snap());                   // the focus leaves the control: closed
-steps.push(escape());                                 // nothing open, Escape is left to the page
+box.send("pointerenter", { pointerType: "mouse" }); steps.push(snap());
+box.send("pointerleave", { pointerType: "mouse" }); steps.push(snap());
 assert.deepEqual(steps, [
   ["false", null, null],
   ["true", null, "rate"],
@@ -72,7 +68,8 @@ assert.deepEqual(steps, [
   ["false", "true", "rate"],
   ["true", null, "slider"],
   ["false", null, "outside"],
-  false,
+  ["true", null, "outside"],
+  ["false", null, "outside"],
 ]);
 console.log("done");
 """
@@ -81,6 +78,7 @@ console.log("done");
     assert completed.stdout.strip() == "done"
 
 
-def test_the_workbench_binds_the_speed_control_of_each_animation_it_opens() -> None:
-    source = WORKBENCH_JS.read_text(encoding="utf-8")
-    assert "    state.animation = animation;\n    if (animation && !animation.unavailable) bindSpeedDisclosure(tripsBarEl);" in source
+def test_speed_button_announces_the_displayed_rate() -> None:
+    source = TRIPS_JS.read_text(encoding="utf-8")
+    assert 'speedValue.setAttribute("aria-label", `Playback speed ×${SPEED_STEPS[index]}`)' in source
+    assert "bindSpeedDisclosure(speedBox, speedValue, speed)" in source
