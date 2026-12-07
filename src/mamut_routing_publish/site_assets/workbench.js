@@ -1126,35 +1126,6 @@ function routeClockLabelsForCurrentView() {
   return labels;
 }
 
-// The bar's speed slider (mamut-trips.js, shared byte for byte with the tools GUI) opens on hover and while the focus is inside the control. The rate button is the disclosure. It reports that state with aria-expanded, and Escape closes the slider with the focus back on the rate. The CSS keeps a dismissed slider closed until the next click or the focus leaving the control.
-function bindSpeedDisclosure(host) {
-  const box = host.querySelector(".trips-speed");
-  const rate = box?.querySelector(".trips-speed-value");
-  if (!box || !rate) return;
-  const report = (open) => rate.setAttribute("aria-expanded", open && box.dataset.dismissed !== "true" ? "true" : "false");
-  report(false);
-  box.addEventListener("focusin", () => report(true));
-  box.addEventListener("focusout", (event) => {
-    const staying = box.contains(event.relatedTarget);
-    if (!staying) delete box.dataset.dismissed;
-    report(staying);
-  });
-  // The module's own click runs first and hands the focus to the slider, which a dismissed (hidden) slider refuses, so it is focused again once shown.
-  rate.addEventListener("click", () => {
-    delete box.dataset.dismissed;
-    box.querySelector(".trips-speed-slider")?.focus();
-    report(true);
-  });
-  box.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || box.dataset.dismissed === "true" || !box.contains(document.activeElement)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    box.dataset.dismissed = "true";
-    rate.focus();
-    report(false);
-  });
-}
-
 async function toggleRouteAnimation() {
   if (state.animation) {
     closeRouteAnimation();
@@ -1190,7 +1161,6 @@ async function toggleRouteAnimation() {
       return;
     }
     state.animation = animation;
-    if (animation && !animation.unavailable) bindSpeedDisclosure(tripsBarEl);
   } catch (error) {
     console.error(error);
     showToast(`Route animation unavailable: ${error.message || error}`);

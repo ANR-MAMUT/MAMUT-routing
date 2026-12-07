@@ -309,6 +309,45 @@
     return node;
   }
 
+  function bindSpeedDisclosure(box, rate, slider) {
+    let hovered = false;
+    const report = (focused) => {
+      const open = (hovered || focused) && box.dataset.dismissed !== "true";
+      rate.setAttribute("aria-expanded", String(open));
+    };
+    report(false);
+    box.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "mouse") return;
+      hovered = true;
+      delete box.dataset.dismissed;
+      report(box.contains(document.activeElement));
+    });
+    box.addEventListener("pointerleave", (event) => {
+      if (event.pointerType !== "mouse") return;
+      hovered = false;
+      report(box.contains(document.activeElement));
+    });
+    box.addEventListener("focusin", () => report(true));
+    box.addEventListener("focusout", (event) => {
+      const staying = box.contains(event.relatedTarget);
+      if (!staying) delete box.dataset.dismissed;
+      report(staying);
+    });
+    rate.addEventListener("click", () => {
+      delete box.dataset.dismissed;
+      slider.focus();
+      report(true);
+    });
+    box.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || box.dataset.dismissed === "true") return;
+      event.preventDefault();
+      event.stopPropagation();
+      box.dataset.dismissed = "true";
+      rate.focus();
+      report(false);
+    });
+  }
+
   /* The playback bar: play/pause, speed (a slider that opens upward), scrubber, clock, served counter, the
      origin of the times, close. All text goes through textContent. */
   function buildBar(host, handlers) {
@@ -346,6 +385,7 @@
       speed.value = String(index);
       speed.setAttribute("aria-valuetext", `×${SPEED_STEPS[index]}`);
       speedValue.textContent = `×${SPEED_STEPS[index]}`;
+      speedValue.setAttribute("aria-label", `Playback speed ×${SPEED_STEPS[index]}`);
     };
     const scrub = element("input", "trips-scrub");
     scrub.type = "range";
@@ -371,7 +411,7 @@
       handlers.setSpeed(step);
     });
     // A touch screen has no hover: tapping the rate moves the focus to the slider, which opens it.
-    speedValue.addEventListener("click", () => speed.focus());
+    bindSpeedDisclosure(speedBox, speedValue, speed);
     /* The slider is open while the pointer is over it, or while it holds the focus (keyboard use).
        A click or a drag also leaves the focus on it, which would hold it open after the mouse has
        gone: so a mouse that leaves takes that focus with it, unless a drag is still in progress or
