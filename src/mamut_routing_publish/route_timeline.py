@@ -108,8 +108,8 @@ def _collection_arc_costs(instance, instance_path: Path) -> list[list[float]] | 
     if key not in _ARC_COSTS_MEMO:
         try:
             _ARC_COSTS_MEMO[key] = resolve_arc_costs(instance, instance_path)
-        except (OSError, ValueError):
-            # Not shipped (large Mamut2026 tiers) or not a collection instance.
+        except FileNotFoundError:
+            # Large Mamut2026 tiers omit the sidecar. Invalid published data must surface.
             _ARC_COSTS_MEMO[key] = None
     return _ARC_COSTS_MEMO[key]
 
@@ -135,12 +135,9 @@ def fastest_arc_costs(instance, instance_path: Path) -> list[list[float]] | None
     if fastest_path is None:
         return None
     key = fastest_path.resolve()
-    if key not in _ARC_COSTS_MEMO:
-        try:
-            return _collection_arc_costs(load_benchmark_instance(fastest_path), fastest_path)
-        except (OSError, ValueError):
-            _ARC_COSTS_MEMO[key] = None
-    return _ARC_COSTS_MEMO[key]
+    if key in _ARC_COSTS_MEMO:
+        return _ARC_COSTS_MEMO[key]
+    return _collection_arc_costs(load_benchmark_instance(fastest_path), fastest_path)
 
 
 def build_route_timeline(

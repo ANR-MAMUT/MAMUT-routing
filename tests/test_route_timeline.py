@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 from pathlib import Path
 
-from fractions import Fraction
+import pytest
 
 from mamut_routing_lib.artifacts import load_benchmark_instance, resolve_arc_costs
 from mamut_routing_lib.checker import compute_solution_cost
@@ -246,3 +247,18 @@ def test_no_arc_costs_file_without_a_shipped_matrix(tmp_path: Path) -> None:
     (collection / instance.arc_costs_source.distances.path).unlink()
     clear_route_timeline_memo()
     assert build_route_arc_costs(instance, fastest_path, [[1, 2]], ObjectiveFunction.MONO_COST, "/x/") is None
+
+
+def test_invalid_shipped_matrix_is_reported(tmp_path: Path) -> None:
+    collection = build_collection_fixture(tmp_path / "repo")
+    relative = Path(_COLLECTION_CITY) / "n=2" / _COLLECTION_BASE / f"{_COLLECTION_BASE}.vrp.json"
+    fastest = collection / "CVRP" / "fastest" / relative
+    payload = json.loads(fastest.read_text(encoding="utf-8"))
+    payload["arc_costs_source"]["distances"]["sha256"] = "0" * 64
+    save_json_to_file(payload, fastest)
+    euclidean = collection / "CVRP" / "euclidean" / relative
+    clear_route_timeline_memo()
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        build_route_timeline(load_benchmark_instance(euclidean), euclidean, [[1, 2]], ObjectiveFunction.MONO_COST, "/x/")
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        build_route_arc_costs(load_benchmark_instance(fastest), fastest, [[1, 2]], ObjectiveFunction.MONO_COST, "/x/")
