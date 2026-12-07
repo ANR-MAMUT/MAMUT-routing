@@ -60,6 +60,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 async function main() {
   const console = { error() {}, warn() {} };
+  const benchmarkObjectiveSelect = { value: "" };
   const benchmarkStatus = { textContent: "" };
   const state = {
     instanceRoute: null, objectiveFunction: null,
@@ -171,7 +172,7 @@ def test_a_superseded_failure_says_nothing_and_a_current_one_is_reported() -> No
   const loneApplied = await lone;
   assert.equal(benchmarkStatus.textContent, "C is gone");
   assert.deepEqual(log.slice(afterB), ["toast Benchmark load error: C is gone"]);
-  assert.equal(loneApplied, true);
+  assert.equal(loneApplied, false);
 """))
 
 
@@ -335,4 +336,31 @@ const routeTimelineForCurrentView = () => new Promise((resolve) => { answerTimel
   assert.deepEqual(toasts, []);
   console.log("done");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
+""")
+
+@node
+def test_changing_render_mode_reopens_playback_for_the_same_solution() -> None:
+    _run(r"""
+const assert = require("node:assert/strict");
+const visual = { instanceData: {}, meta: {}, bksData: {}, routes: [] };
+const state = { mapData: {}, routeView: { renderMode: "cached_road" } };
+const currentVisualState = () => visual;
+const cachedRoadRenderingAvailable = () => true;
+const buildVisualGeometry = () => ({ routeLines: [] });
+const MAP_ROUTE_POINT_BUDGET = 100;
+const window = { MamutMap: { rankRouteLines: () => [], thinRouteLines: () => ({ routeLines: [] }) } };
+const animationPlaying = () => true;
+const closeRouteAnimation = () => {};
+let opened = 0;
+const toggleRouteAnimation = () => opened++;
+const setTimeout = (callback) => callback();
+""" + _extract("mapGeometryKey") + _extract("sameMapGeometryKey") + _extract("currentMapGeometry") + r"""
+currentMapGeometry();
+state.routeView.renderMode = "straight_line";
+currentMapGeometry();
+assert.equal(opened, 1);
+visual.bksData = {};
+currentMapGeometry();
+assert.equal(opened, 1);
+console.log("done");
 """)

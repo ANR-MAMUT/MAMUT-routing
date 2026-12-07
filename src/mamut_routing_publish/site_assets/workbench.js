@@ -1004,7 +1004,7 @@ function currentMapGeometry() {
   // reopened on the new geometry.
   const previousKey = state.mapData.key;
   const reopen = animationPlaying() && Array.isArray(previousKey)
-    && key.slice(0, 5).every((value, index) => value === previousKey[index]);
+    && key.slice(0, 4).every((value, index) => value === previousKey[index]);
   closeRouteAnimation();
   const geometry = buildVisualGeometry();
   if (geometry) {
@@ -1483,7 +1483,7 @@ async function autoRenderBenchmarkRoadGeometry(options = {}) {
 // Each call takes the next ticket. A pick made while an earlier one is still loading, or clearing the selection, makes that earlier one stale, and its late answers must not put a superseded instance on the map, in the status line or in the lists.
 let benchmarkLoadTicket = 0;
 
-// Resolves to false when a later call superseded this one, so that its caller skips its own follow-up as well.
+// The caller switches panels only when this selection was applied.
 async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, options = {}) {
   const ticket = ++benchmarkLoadTicket;
   const superseded = () => ticket !== benchmarkLoadTicket;
@@ -1581,8 +1581,10 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
   } catch (error) {
     if (superseded()) return false;
     console.error(error);
+    benchmarkObjectiveSelect.value = state.objectiveFunction || "";
     benchmarkStatus.textContent = error.message || String(error);
     showToast(`Benchmark load error: ${error.message || error}`);
+    return false;
   }
   return true;
 }
@@ -1619,8 +1621,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 benchmarkObjectiveSelect.addEventListener("change", async (event) => {
-  state.objectiveFunction = event.target.value || null;
-  await loadBenchmarkInstance(state.instanceRoute, state.objectiveFunction, { quiet: true, fitMap: false });
+  await loadBenchmarkInstance(state.instanceRoute, event.target.value || null, { quiet: true, fitMap: false });
 });
 
 // Problem class or family changed: a new set of cities, so the filters and the
@@ -1673,7 +1674,6 @@ benchmarkCityList.addEventListener("keydown", (event) => {
 benchmarkInstanceList.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-instance-route]");
   if (!button) return;
-  state.objectiveFunction = null;
   if (await loadBenchmarkInstance(button.dataset.instanceRoute, null, { fitMap: true })) setActiveTab("visualize");
 });
 
