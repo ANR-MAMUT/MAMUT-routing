@@ -44,6 +44,8 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   --wb-left-panel-width: 320px;
   --wb-right-panel-width: 300px;
   --wb-rail-width: 44px;
+  /* The map buttons have this fixed height, so that the playback bar can be placed above them by calc() instead of by a guess (see .trips-bar-host). */
+  --wb-map-action-height: 34px;
 }
 
 .wb-stage {
@@ -184,7 +186,8 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   position: absolute;
   left: calc(var(--wb-panel-inset) + var(--wb-left-panel-width) + var(--wb-panel-gap));
   right: calc(var(--wb-panel-inset) + var(--wb-right-panel-width) + var(--wb-panel-gap));
-  bottom: 58px;
+  /* Above the map buttons (.map-actions, bottom: 18px), which share this strip. */
+  bottom: calc(18px + var(--wb-map-action-height) + 8px);
   z-index: 550;
   display: flex;
   justify-content: center;
@@ -221,6 +224,8 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   border: 1px solid var(--div);
   border-radius: 6px;
   padding: 3px 9px;
+  min-width: 24px;
+  min-height: 24px;
   cursor: pointer;
 }
 
@@ -281,11 +286,17 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   transition-delay: 0s;
 }
 
+/* Escape closes the slider while the focus is back on the rate, or the mouse still over it. workbench.js marks the control until the next click or until the focus leaves. */
+.trips-speed[data-dismissed="true"] .trips-speed-pop {
+  opacity: 0;
+  visibility: hidden;
+}
+
 /* A vertical range: the fastest rate at the top. */
 .trips-speed-slider {
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 20px;
+  width: 24px;
   height: 132px;
   margin: 0;
   accent-color: var(--acc);
@@ -407,8 +418,8 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   margin-left: auto;
   padding: 0;
   border: none;
@@ -596,6 +607,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   border: none;
   border-radius: 6px;
   padding: 5px 8px;
+  min-height: 24px;
   cursor: pointer;
 }
 
@@ -651,6 +663,17 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
 
 .wb-instance .chip-row {
   gap: 5px;
+}
+
+/* site.css sizes these chips for dense tables, whereas in the panels they are the picker's targets (problem, family, filters, variants). */
+.wb-panel .selector-chip {
+  min-height: 24px;
+}
+
+/* The lists scroll, so they clip anything drawn outside them, and the focus ring goes inside the item. */
+.wb-city:focus-visible,
+.wb-instance-list .selector-chip:focus-visible {
+  outline-offset: -2px;
 }
 
 .wb-city-list .empty-state,
@@ -825,6 +848,7 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   font: inherit;
   font-size: 11px;
   padding: 3px 9px;
+  min-height: 24px;
   border-radius: 6px;
   border: none;
   background: transparent;
@@ -1010,7 +1034,10 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  padding: 7px 16px 7px 13px;
+  box-sizing: border-box;
+  height: var(--wb-map-action-height);
+  white-space: nowrap;
+  padding: 0 16px 0 13px;
   border: 2px solid var(--acc);
   border-radius: 8px;
   color: var(--acc-text);
@@ -1050,7 +1077,10 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  padding: 7px 14px;
+  box-sizing: border-box;
+  height: var(--wb-map-action-height);
+  white-space: nowrap;
+  padding: 0 14px;
   border: none;
   border-radius: 8px;
   color: var(--mut);
@@ -1180,13 +1210,45 @@ body[data-page-kind="workbench-app"] *::-webkit-scrollbar-thumb {
     margin-left: 10px;
   }
 
+  /* Full width, but still above the map buttons. At bottom: 10px the bar lay under them, and their higher z-index hid its right end with the close button. */
   .trips-bar-host {
     left: 10px;
     right: 10px;
-    bottom: 10px;
+    bottom: calc(18px + var(--wb-map-action-height) + 8px);
   }
 
   .wb-footer {
     display: none;
+  }
+}
+
+/* Touch screens get 44 px tall targets (the larger target-size guidance) wherever the layout has room. */
+@media (pointer: coarse) {
+  :root {
+    --wb-map-action-height: 44px;
+  }
+
+  .wb-city,
+  .wb-panel .selector-chip,
+  .route-view-actions button {
+    min-height: 44px;
+  }
+
+  .trips-controls button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .panel-toggle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .trips-speed-slider {
+    width: 44px;
+  }
+
+  .trips-scrub {
+    height: 44px;
   }
 }

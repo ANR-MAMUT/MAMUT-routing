@@ -1,0 +1,41 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      # Benchmark family repositories are not checked out because they weigh several GiB,
+      # and the suite builds its own fixtures. The few tests that read committed
+      # family data skip with a reason, which `-rs` prints at the end of the run.
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      # The tooling submodules of the Docs workflow, plus the library at the top
+      # level. The publisher imports MAMUT-routing-tools, whose nested
+      # MAMUT-routing-lib checkout uv resolves against, and the shared frontend
+      # files are compared with the GUI copies. Some tests read fixtures and
+      # helpers from the top-level MAMUT-routing-lib checkout.
+      - name: Init tooling submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive MAMUT-routing-tools
+          git submodule update --init MAMUT-routing-lib
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      # The frontend asset tests run the published JavaScript under node.
+      # tests/conftest.py stops the run on CI when node is missing.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install native checker headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libboost-dev libgmp-dev
+      - name: Sync dependencies
+        run: uv sync
+      - name: Publisher test suite
+        run: uv run pytest -q -rs tests

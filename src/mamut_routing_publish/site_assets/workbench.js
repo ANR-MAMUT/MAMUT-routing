@@ -357,7 +357,7 @@ async function loadWorkbenchCatalogGroup(group) {
   } catch (error) {
     console.error(error);
     if (state.benchmarkCatalog.groups.get(state.benchmarkCatalog.selectedGroupKey) === group) {
-      benchmarkCityList.innerHTML = '<div class="empty-state">Unable to load the published instances.</div>';
+      showCityListMessage("Unable to load the published instances.");
     }
   } finally {
     group.loading = false;
@@ -420,6 +420,44 @@ function benchmarkVariantLabel(item, group) {
   return label || metric(item) || windows(item) || traffic(item) || "open";
 }
 
+// The city list is a single-select listbox with one tab stop, which is the chosen city, or the first one while none is chosen. Arrow keys move the focus (moveListboxFocus), and Enter or Space, the button's own click, chooses.
+function benchmarkCityOptionsHtml(cities, cityCounts, selectedCity) {
+  const tabStop = cities.includes(selectedCity) ? selectedCity : cities[0];
+  return cities.map((city) => {
+    const selected = city === selectedCity;
+    return `<button type="button" class="wb-city${selected ? " active" : ""}" role="option" aria-selected="${selected ? "true" : "false"}" tabindex="${city === tabStop ? "0" : "-1"}" data-city="${escapeHtml(city)}"><span>${escapeHtml(placeLabel(city))}</span><span class="chip-count">${cityCounts.get(city)}</span></button>`;
+  }).join("");
+}
+
+// Up, Down, Home and End inside a listbox. Returns whether the key was one of them.
+function moveListboxFocus(listbox, key) {
+  const options = [...listbox.querySelectorAll('[role="option"]')];
+  if (options.length === 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return false;
+  const current = options.indexOf(document.activeElement);
+  const next = key === "Home" ? 0
+    : key === "End" ? options.length - 1
+      : key === "ArrowDown" ? Math.min(options.length - 1, current + 1)
+        : Math.max(0, current - 1);
+  options.forEach((option, index) => option.setAttribute("tabindex", index === next ? "0" : "-1"));
+  options[next].focus();
+  return true;
+}
+
+// The pickers are re-rendered from scratch. An item that had the focus is found again by its data attribute, so a keyboard user stays on it instead of being sent back to the page.
+function replaceKeepingFocus(container, attribute, html) {
+  const active = document.activeElement;
+  const key = active && container.contains(active) ? active.getAttribute(attribute) : null;
+  container.innerHTML = html;
+  if (key === null) return;
+  [...container.querySelectorAll(`[${attribute}]`)].find((element) => element.getAttribute(attribute) === key)?.focus({ preventScroll: true });
+}
+
+// A message in place of the cities, because a listbox may only hold options.
+function showCityListMessage(message) {
+  benchmarkCityList.setAttribute("role", "group");
+  benchmarkCityList.innerHTML = `<div class="empty-state">${escapeHtml(message)}</div>`;
+}
+
 function renderBenchmarkCatalogOptions() {
   if (!state.benchmarkCatalog.loaded) {
     if (!state.benchmarkCatalog.loadingPromise && !benchmarkScope.dataset.failed) {
@@ -465,7 +503,7 @@ function renderBenchmarkCatalogOptions() {
     benchmarkFilters.hidden = true;
     benchmarkCityCount.textContent = "";
     benchmarkMatchCount.textContent = "";
-    benchmarkCityList.innerHTML = '<div class="empty-state">Loading the cities of this family…</div>';
+    showCityListMessage("Loading the cities of this family…");
     benchmarkInstanceList.innerHTML = "";
     void loadWorkbenchCatalogGroup(group);
     return;
@@ -514,22 +552,25 @@ function renderBenchmarkCatalogOptions() {
   if (!filters.city && cities.length === 1) filters.city = cities[0];
   benchmarkCityCount.textContent = cities.length === allCityCount ? `${allCityCount}` : `${cities.length} of ${allCityCount}`;
   const cityScroll = benchmarkCityList.scrollTop;
-  benchmarkCityList.innerHTML = cities.length === 0
-    ? '<div class="empty-state">No city has an instance matching the search and filters.</div>'
-    : cities.map((city) => `<button type="button" class="wb-city${city === filters.city ? " active" : ""}" role="option" aria-selected="${city === filters.city ? "true" : "false"}" data-city="${escapeHtml(city)}"><span>${escapeHtml(placeLabel(city))}</span><span class="chip-count">${cityCounts.get(city)}</span></button>`).join("");
+  if (cities.length === 0) {
+    showCityListMessage("No city has an instance matching the search and filters.");
+  } else {
+    benchmarkCityList.setAttribute("role", "listbox");
+    replaceKeepingFocus(benchmarkCityList, "data-city", benchmarkCityOptionsHtml(cities, cityCounts, filters.city));
+  }
   benchmarkCityList.scrollTop = cityScroll;
 
   // The instances of the chosen city, each base instance with its variants as buttons.
   benchmarkInstanceHead.textContent = filters.city ? `Instances in ${placeLabel(filters.city)}` : "Instances";
   if (!filters.city) {
     benchmarkMatchCount.textContent = "";
-    benchmarkInstanceList.innerHTML = cities.length === 0 ? "" : '<div class="empty-state">Choose a city to list its instances.</div>';
+    replaceKeepingFocus(benchmarkInstanceList, "data-instance-route", cities.length === 0 ? "" : '<div class="empty-state">Choose a city to list its instances.</div>');
     return;
   }
   const cityItems = matching.filter((item) => benchmarkCity(item) === filters.city);
   benchmarkMatchCount.textContent = `${cityItems.length}`;
   const activeRoute = state.instanceRoute ? normalizeRoute(state.instanceRoute) : null;
-  benchmarkInstanceList.innerHTML = benchmarkInstanceGroups(cityItems).map((instanceGroup) => {
+  replaceKeepingFocus(benchmarkInstanceList, "data-instance-route", benchmarkInstanceGroups(cityItems).map((instanceGroup) => {
     const variants = instanceGroup.items
       .map((item) => ({ item, label: benchmarkVariantLabel(item, instanceGroup) }))
       .sort((left, right) =>
@@ -541,8 +582,8 @@ function renderBenchmarkCatalogOptions() {
       })
       .join("");
     const customers = Number.isFinite(instanceGroup.customers) ? `${instanceGroup.customers} customers` : "";
-    return `<div class="wb-instance"><div class="wb-instance-head"><span class="wb-instance-name">${escapeHtml(instanceGroup.base)}</span><span class="meta-line">${escapeHtml(customers)}</span></div><div class="chip-row">${variants}</div></div>`;
-  }).join("");
+    return `<div class="wb-instance" role="group" aria-label="${escapeHtml(instanceGroup.base)}"><div class="wb-instance-head"><span class="wb-instance-name">${escapeHtml(instanceGroup.base)}</span><span class="meta-line">${escapeHtml(customers)}</span></div><div class="chip-row">${variants}</div></div>`;
+  }).join(""));
 }
 
 async function loadBenchmarkCatalogOptions() {
@@ -963,7 +1004,7 @@ function currentMapGeometry() {
   // reopened on the new geometry.
   const previousKey = state.mapData.key;
   const reopen = animationPlaying() && Array.isArray(previousKey)
-    && key.slice(0, 5).every((value, index) => value === previousKey[index]);
+    && key.slice(0, 4).every((value, index) => value === previousKey[index]);
   closeRouteAnimation();
   const geometry = buildVisualGeometry();
   if (geometry) {
@@ -1085,6 +1126,35 @@ function routeClockLabelsForCurrentView() {
   return labels;
 }
 
+// The bar's speed slider (mamut-trips.js, shared byte for byte with the tools GUI) opens on hover and while the focus is inside the control. The rate button is the disclosure. It reports that state with aria-expanded, and Escape closes the slider with the focus back on the rate. The CSS keeps a dismissed slider closed until the next click or the focus leaving the control.
+function bindSpeedDisclosure(host) {
+  const box = host.querySelector(".trips-speed");
+  const rate = box?.querySelector(".trips-speed-value");
+  if (!box || !rate) return;
+  const report = (open) => rate.setAttribute("aria-expanded", open && box.dataset.dismissed !== "true" ? "true" : "false");
+  report(false);
+  box.addEventListener("focusin", () => report(true));
+  box.addEventListener("focusout", (event) => {
+    const staying = box.contains(event.relatedTarget);
+    if (!staying) delete box.dataset.dismissed;
+    report(staying);
+  });
+  // The module's own click runs first and hands the focus to the slider, which a dismissed (hidden) slider refuses, so it is focused again once shown.
+  rate.addEventListener("click", () => {
+    delete box.dataset.dismissed;
+    box.querySelector(".trips-speed-slider")?.focus();
+    report(true);
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || box.dataset.dismissed === "true" || !box.contains(document.activeElement)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    box.dataset.dismissed = "true";
+    rate.focus();
+    report(false);
+  });
+}
+
 async function toggleRouteAnimation() {
   if (state.animation) {
     closeRouteAnimation();
@@ -1098,6 +1168,8 @@ async function toggleRouteAnimation() {
   const key = state.mapData.key;
   try {
     const timeline = await routeTimelineForCurrentView();
+    // The solution changed while its timeline loaded. deck.gl would draw the former routes over the new ones until the check below closed them.
+    if (!sameMapGeometryKey(key, state.mapData.key)) return;
     const visual = currentVisualState();
     const animation = await window.MamutTrips.openAnimation(map, tripsBarEl, {
       deckSrc: DECK_SRC,
@@ -1118,6 +1190,7 @@ async function toggleRouteAnimation() {
       return;
     }
     state.animation = animation;
+    if (animation && !animation.unavailable) bindSpeedDisclosure(tripsBarEl);
   } catch (error) {
     console.error(error);
     showToast(`Route animation unavailable: ${error.message || error}`);
@@ -1407,7 +1480,13 @@ async function autoRenderBenchmarkRoadGeometry(options = {}) {
   }
 }
 
+// Each call takes the next ticket. A pick made while an earlier one is still loading, or clearing the selection, makes that earlier one stale, and its late answers must not put a superseded instance on the map, in the status line or in the lists.
+let benchmarkLoadTicket = 0;
+
+// The caller switches panels only when this selection was applied.
 async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, options = {}) {
+  const ticket = ++benchmarkLoadTicket;
+  const superseded = () => ticket !== benchmarkLoadTicket;
   if (!instanceRoute) {
     state.instanceRoute = null;
     state.objectiveFunction = null;
@@ -1424,28 +1503,31 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
     };
     updateBenchmarkContextUi();
     renderVisualState({ fitMap: options.fitMap });
-    return;
+    return true;
   }
 
   try {
     benchmarkStatus.textContent = "Loading benchmark instance…";
     const previousRoute = state.benchmark.payload?.route_path || null;
     const payload = await fetchWorkbenchPayloadForRoute(instanceRoute);
+    if (superseded()) return false;
     if (payload?.payload_kind !== "instance_page") {
       throw new Error(`Route '${instanceRoute}' is not a benchmark instance page.`);
     }
-    const instanceData = withPlanarDisplayFrame(projectEnuInstanceCoordinates(
-      await fetchJson(artifactHref(payload.artifact_links.vrp_json_path)),
-    ));
+    const instanceJson = await fetchJson(artifactHref(payload.artifact_links.vrp_json_path));
+    if (superseded()) return false;
+    const instanceData = withPlanarDisplayFrame(projectEnuInstanceCoordinates(instanceJson));
     const objectiveEntries = Array.isArray(payload.bks_entries) ? payload.bks_entries : [];
     const objectiveEntry = objectiveEntries.find((entry) => entry.objective_function === preferredObjective)
       || objectiveEntries[0]
       || null;
     const bksData = objectiveEntry ? await fetchJson(artifactHref(objectiveEntry.artifact_path)) : { routes: [] };
+    if (superseded()) return false;
     const [geometryResult, routeGeometryResult] = await Promise.allSettled([
       fetchGeometryMetaMemo(payload.artifact_links),
       fetchRouteGeometryMetaMemo(objectiveEntry),
     ]);
+    if (superseded()) return false;
     if (geometryResult.status === "rejected") {
       console.warn("Unable to load benchmark coordinate sidecar", geometryResult.reason);
     }
@@ -1491,15 +1573,20 @@ async function loadBenchmarkInstance(instanceRoute, preferredObjective = null, o
     updateBenchmarkContextUi();
     syncWorkbenchUrl();
     await autoRenderBenchmarkRoadGeometry({ render: false });
+    if (superseded()) return false;
     renderVisualState({ fitMap });
     if (!options.quiet) {
       showToast(`Loaded benchmark ${payload.title}`);
     }
   } catch (error) {
+    if (superseded()) return false;
     console.error(error);
+    benchmarkObjectiveSelect.value = state.objectiveFunction || "";
     benchmarkStatus.textContent = error.message || String(error);
     showToast(`Benchmark load error: ${error.message || error}`);
+    return false;
   }
+  return true;
 }
 
 tabVisualize.addEventListener("click", () => setActiveTab("visualize"));
@@ -1534,8 +1621,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 benchmarkObjectiveSelect.addEventListener("change", async (event) => {
-  state.objectiveFunction = event.target.value || null;
-  await loadBenchmarkInstance(state.instanceRoute, state.objectiveFunction, { quiet: true, fitMap: false });
+  await loadBenchmarkInstance(state.instanceRoute, event.target.value || null, { quiet: true, fitMap: false });
 });
 
 // Problem class or family changed: a new set of cities, so the filters and the
@@ -1581,12 +1667,14 @@ benchmarkCityList.addEventListener("click", (event) => {
   [...benchmarkCityList.querySelectorAll("[data-city]")].find((entry) => entry.dataset.city === button.dataset.city)?.focus({ preventScroll: true });
 });
 
+benchmarkCityList.addEventListener("keydown", (event) => {
+  if (moveListboxFocus(benchmarkCityList, event.key)) event.preventDefault();
+});
+
 benchmarkInstanceList.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-instance-route]");
   if (!button) return;
-  state.objectiveFunction = null;
-  await loadBenchmarkInstance(button.dataset.instanceRoute, null, { fitMap: true });
-  setActiveTab("visualize");
+  if (await loadBenchmarkInstance(button.dataset.instanceRoute, null, { fitMap: true })) setActiveTab("visualize");
 });
 
 animateBtn.addEventListener("click", () => {

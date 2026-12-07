@@ -50,10 +50,6 @@ def write_catalog_shards(root_index: dict, payload_root: Path) -> list[Path]:
             " ".join(item.get(field) or "" for field in ("display_name", "base_instance", "instance_id"))
             for item in rows
         ]
-    example = {"problem": "CVRP", "family": "Poryos2026", "size": "100"}
-    example_rows = groups.get((example["problem"], example["family"]), [])
-    if any(str(item["num_customers"]) == example["size"] for item in example_rows):
-        manifest["example"] = example
     search_path = "benchmarks/catalog-names.json"
     write(search_path, search)
     write("benchmarks/catalog.json", {**manifest, "shards": shards, "search_path": search_path})

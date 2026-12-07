@@ -23,7 +23,6 @@ const state = {
   payloadSource: document.body.dataset.payloadSource || "",
   payloadStaticRoot: resolvePayloadStaticRoot(),
   pageKind: document.body.dataset.pageKind || "payload",
-  workbenchMode: document.body.dataset.workbenchMode || "catalog",
   aside: document.getElementById("pageAside"),
   stage: document.getElementById("pageStage"),
   title: document.getElementById("pageTitle"),
@@ -863,6 +862,12 @@ function sizeRangeMatches(text, count) {
 // (25, 50, 100, 200, ...), not over every integer: a published family has a few
 // sizes spread over two orders of magnitude, and a linear scale would put most
 // of them within a few pixels of each other.
+// What a thumb of the size slider stands for. Its numeric value is the index of
+// a stop, which means nothing when read out, so assistive technology gets the size.
+function rangeValueText(size, label) {
+  return `${size} ${String(label || "").toLowerCase()}`.trim();
+}
+
 function renderRangeFilter({ key, label, values, selected }) {
   const sizes = [...new Set((values || []).map(Number).filter(Number.isFinite))].sort((left, right) => left - right);
   const range = parseSizeRange(selected);
@@ -891,7 +896,7 @@ function renderRangeFilter({ key, label, values, selected }) {
   const text = range ? (range.low === range.high ? String(range.low) : `${range.low} to ${range.high}`) : `${sizes[0]} to ${sizes[last]}`;
   const left = (lowIndex / last) * 100;
   const right = (1 - highIndex / last) * 100;
-  return `<div class="field range-filter" data-range-filter="${escapeHtml(key)}" data-range-values="${sizes.join(",")}"><span>${escapeHtml(label)} <output data-range-output>${escapeHtml(text)}</output></span><div class="range-slider"><div class="range-slider-fill" data-range-fill style="left:${left.toFixed(2)}%;right:${right.toFixed(2)}%"></div><input type="range" min="0" max="${last}" step="1" value="${lowIndex}" data-range-low aria-label="${escapeHtml(label)}: fewest" /><input type="range" min="0" max="${last}" step="1" value="${highIndex}" data-range-high aria-label="${escapeHtml(label)}: most" /></div></div>`;
+  return `<div class="field range-filter" data-range-filter="${escapeHtml(key)}" data-range-values="${sizes.join(",")}" data-range-label="${escapeHtml(label)}"><span>${escapeHtml(label)} <output data-range-output>${escapeHtml(text)}</output></span><div class="range-slider"><div class="range-slider-fill" data-range-fill style="left:${left.toFixed(2)}%;right:${right.toFixed(2)}%"></div><input type="range" min="0" max="${last}" step="1" value="${lowIndex}" data-range-low aria-label="${escapeHtml(label)}: fewest" aria-valuetext="${escapeHtml(rangeValueText(sizes[lowIndex], label))}" /><input type="range" min="0" max="${last}" step="1" value="${highIndex}" data-range-high aria-label="${escapeHtml(label)}: most" aria-valuetext="${escapeHtml(rangeValueText(sizes[highIndex], label))}" /></div></div>`;
 }
 
 const CHIP_FILTER_MAX_OPTIONS = 5;
@@ -939,9 +944,12 @@ function bindFilterControls(root, selectAttribute, onChange) {
     const high = box.querySelector("[data-range-high]");
     const fill = box.querySelector("[data-range-fill]");
     const output = box.querySelector("[data-range-output]");
+    const label = box.dataset.rangeLabel || "";
     const paint = () => {
       const lowIndex = Number(low.value);
       const highIndex = Number(high.value);
+      low.setAttribute("aria-valuetext", rangeValueText(sizes[lowIndex], label));
+      high.setAttribute("aria-valuetext", rangeValueText(sizes[highIndex], label));
       fill.style.left = `${(lowIndex / last) * 100}%`;
       fill.style.right = `${(1 - highIndex / last) * 100}%`;
       output.textContent = lowIndex === highIndex ? String(sizes[lowIndex]) : `${sizes[lowIndex]} to ${sizes[highIndex]}`;
@@ -1985,14 +1993,35 @@ function catalogScopeOptions(manifest, key) {
 }
 
 let catalogRequest = 0;
+// True once the reader asked for the whole catalog ("Browse all"). Only then may
+// an empty scope fetch every shard. It ends when they go back to the overview.
+let catalogBrowsingAll = false;
 
-async function loadCatalogScope(manifest) {
+// What a change of a catalog filter does in the sharded catalog. Problem and
+// family decide which shards are fetched, and the other filters work on rows
+// already here. Clearing the last of problem, family and search leaves nothing
+// to narrow by. The reader then goes back to the overview, and the whole catalog
+// is fetched only if they had asked for it.
+function catalogFilterAction(key, filters, { sharded, browsingAll }) {
+  if (!sharded || (key !== "problem" && key !== "family")) return "render";
+  const scoped = Boolean(filters.problem || filters.family || String(filters.search || "").trim());
+  return scoped || browsingAll ? "load" : "overview";
+}
+
+// Fetch the shards of the current problem, family and search, then show them.
+// `focusSelector` names the control that asked, so that it keeps the focus once
+// the results are redrawn.
+async function loadCatalogScope(manifest, focusSelector = null) {
   const request = ++catalogRequest;
   const filters = state.catalogFilters;
   const scope = manifest.shards.filter(shard =>
     (!filters.problem || shard.problem === filters.problem) && (!filters.family || shard.family === filters.family));
   const search = filters.search.trim().toLowerCase();
-  renderPublicCatalogExplorer([], manifest, true);
+  // A result list stays on screen while its replacement loads. Drawing the
+  // overview in between would flash the page and drop the keyboard focus.
+  const results = state.stage.querySelector(".catalog-filter-card") ? state.stage.querySelector(".catalog-results") : null;
+  if (results) results.setAttribute("aria-busy", "true");
+  else renderPublicCatalogExplorer([], manifest, true);
   setStatus("Loading matching catalog entries…");
   try {
     let selected = scope;
@@ -2003,13 +2032,16 @@ async function loadCatalogScope(manifest) {
       selected = scope.filter(shard => names[shard.path].some(name => name.toLowerCase().includes(search)));
     }
     const groups = await Promise.all(selected.map(fetchBenchmarkCatalogShard));
-    if (request === catalogRequest) renderPublicCatalogExplorer(groups.flat(), manifest);
+    if (request !== catalogRequest) return;
+    renderPublicCatalogExplorer(groups.flat(), manifest);
+    if (focusSelector) state.stage.querySelector(focusSelector)?.focus({ preventScroll: true });
   } catch (error) {
     if (request !== catalogRequest) return;
     setStatus(`Unable to load catalog entries: ${error.message}`);
-    const results = state.stage.querySelector(".catalog-results");
-    results.innerHTML = '<button type="button" class="button-link" data-catalog-retry>Retry loading entries</button>';
-    results.querySelector("button").addEventListener("click", () => loadCatalogScope(manifest));
+    const failed = state.stage.querySelector(".catalog-results");
+    failed.removeAttribute("aria-busy");
+    failed.innerHTML = '<button type="button" class="button-link" data-catalog-retry>Retry loading entries</button>';
+    failed.querySelector("button").addEventListener("click", () => loadCatalogScope(manifest, focusSelector));
   }
 }
 
@@ -2188,6 +2220,7 @@ function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
   const header = renderBenchmarksHeader(overview, manifest?.snapshot || benchmarksSnapshot);
   const showLanding = () => {
     ++catalogRequest;
+    catalogBrowsingAll = false;
     renderPublicCatalogExplorer(manifest ? [] : items, manifest, true);
   };
   const showResults = () => {
@@ -2208,7 +2241,10 @@ function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
   if (landing) {
     state.stage.innerHTML = `${header}${renderCatalogSearchForm(overview.total, false)}<section class="listing-section"><h2 class="visually-hidden">Problem classes</h2>${renderProblemRows(overview.problems)}</section>${renderFamilyMatrix(overview.pairs, overview.problems)}<section class="catalog-results"></section>`;
     bindSearch();
-    state.stage.querySelector("[data-browse-all]").addEventListener("click", showResults);
+    state.stage.querySelector("[data-browse-all]").addEventListener("click", () => {
+      catalogBrowsingAll = true;
+      showResults();
+    });
     setStatus(`Loaded ${overview.problems.length} problem classes`);
     return;
   }
@@ -2272,9 +2308,13 @@ function renderPublicCatalogExplorer(items, manifest = null, landing = false) {
     PUBLIC_CATALOG_FILTER_ORDER.slice(keyIndex + 1).forEach((later) => { state.catalogFilters[later] = ""; });
     catalogResultLimit = CATALOG_RESULT_PAGE;
     syncPublicCatalogUrl();
-    // Problem and family decide which rows are fetched; the other filters work on rows already here.
-    if (manifest && (key === "problem" || key === "family")) {
-      loadCatalogScope(manifest);
+    const action = catalogFilterAction(key, state.catalogFilters, { sharded: Boolean(manifest), browsingAll: catalogBrowsingAll });
+    if (action === "overview") {
+      showLanding();
+      return;
+    }
+    if (action === "load") {
+      loadCatalogScope(manifest, focusSelector);
       return;
     }
     renderPublicCatalogExplorer(items, manifest);
@@ -2312,6 +2352,8 @@ function renderBenchmarksIndex(payload) {
     state.catalogFilters.sort !== "catalog" || state.catalogFilters.direction !== "asc";
   if (Array.isArray(payload.shards)) {
     renderPublicCatalogExplorer([], payload, true);
+    // A link that narrows by nothing a shard is chosen on (a size, a sort) asks for the whole catalog.
+    catalogBrowsingAll = Boolean(narrowed) && !(state.catalogFilters.problem || state.catalogFilters.family || state.catalogFilters.search);
     if (narrowed) return loadCatalogScope(payload);
   } else if (Array.isArray(payload.items) && payload.items.length > 0) {
     renderPublicCatalogExplorer(payload.items, null, !narrowed);
@@ -3221,8 +3263,10 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
       const shape = isDepot && display.depotStar
         ? `<polygon points="${starPoints(point.x, point.y, 10)}" style="fill:var(--cor);stroke:var(--svg)" stroke-width="1.4" stroke-linejoin="round" />`
         : `<circle cx="${point.x}" cy="${point.y}" r="${isDepot ? 6 : 4}" style="fill:${isDepot ? 'var(--cor)' : 'var(--ptc)'}" opacity="${isDepot ? 1 : 0.8}" />`;
+      // A finger needs more than a 4 px dot. The wider target only takes coarse pointers (site.css).
+      const touchTarget = `<circle class="node-hit" cx="${point.x}" cy="${point.y}" r="11" fill="transparent" />`;
       return interactive
-        ? `<g class="viewer-node${isDepot ? " viewer-depot" : ""}" data-node="${index}" data-cx="${point.x}" data-cy="${point.y}">${shape}</g>`
+        ? `<g class="viewer-node${isDepot ? " viewer-depot" : ""}" data-node="${index}" data-cx="${point.x}" data-cy="${point.y}">${touchTarget}${shape}</g>`
         : `<g class="viewer-node"><title>${escapeHtml(nodeTitle)}</title>${shape}</g>`;
     })
     .join("");
@@ -3268,7 +3312,7 @@ function renderPreviewSvg(instanceData, bksData, selectedEntry, options = {}) {
       <div class="viewer-toolbar-side"><span class="meta-line">${escapeHtml(geometryCaption)}${options.interactiveArcs ? " · click an arc to plot its ATF/TTF" : ""}</span><button type="button" class="mini-link" data-download-svg>Download SVG</button></div>
     </div>
     <div class="viewer-frame viewer-interactive" data-viewer>
-      <svg viewBox="0 0 ${width} ${height}" role="img" tabindex="0" aria-label="Routes of the displayed solution. Drag to move the view; plus, minus and zero zoom in, out and back to the whole drawing.">${routePaths}${arcHitTargets}${nodes}</svg>
+      <svg viewBox="0 0 ${width} ${height}" role="img" tabindex="0" aria-label="Routes of the displayed solution. Drag or use the arrow keys to move the view. Plus, minus and zero zoom in, out and back to the whole drawing. N and P step through the stops and arcs of the routes, and their details are given below the drawing. Escape clears the selection.">${routePaths}${arcHitTargets}${nodes}</svg>
       <div class="viewer-controls" role="group" aria-label="Zoom"><button type="button" data-view-zoom="in" aria-label="Zoom in" title="Zoom in">+</button><button type="button" data-view-zoom="out" aria-label="Zoom out" title="Zoom out">−</button><button type="button" data-view-zoom="reset" aria-label="Show the whole drawing" title="Show the whole drawing">Fit</button></div>
       <div class="viewer-tooltip" data-viewer-tooltip hidden></div>
     </div>
@@ -3336,38 +3380,6 @@ function renderGeometryCard(summary) {
       ["BKS route edges", summary.road_cache_expected_entry_count ?? "n/a"],
       ["Metrics", metrics],
     ])}`,
-  );
-}
-
-function renderWorkbenchModeCard(instanceRoute) {
-  const activeMode = state.workbenchMode === "upload" ? "visualize" : state.workbenchMode === "catalog" ? "visualize" : state.workbenchMode;
-  const workbenchTargets = [
-    { mode: "visualize", path: "/workbench/", includeInstance: true },
-    { mode: "generate", path: "/workbench/generate/", includeInstance: true },
-  ];
-  return renderCard(
-    "Workbench Mode",
-    `<div class="chip-row">${workbenchTargets
-      .map(({ mode, path, includeInstance }) => {
-        const suffix = includeInstance && instanceRoute ? `?instance=${encodeURIComponent(instanceRoute)}` : "";
-        return `<a class="selector-chip${mode === activeMode ? ' active' : ''}" href="${routeHref(path)}${suffix}">${escapeHtml(mode)}</a>`;
-      })
-      .join("")}</div><p class="meta-line" style="margin-top:0.8rem">Catalog mode now reuses the benchmark instance viewer through the workbench deep link.</p>`,
-  );
-}
-
-function renderWorkbenchVisualizeSourceCard(instanceRoute) {
-  const sourceTargets = [
-    { label: "benchmark", path: "/workbench/", active: state.workbenchMode !== "upload" },
-  ];
-  return renderCard(
-    "Visualize Source",
-    `<div class="chip-row">${sourceTargets
-      .map(({ label, path, active }) => {
-        const suffix = instanceRoute ? `?instance=${encodeURIComponent(instanceRoute)}` : "";
-        return `<a class="selector-chip${active ? ' active' : ''}" href="${routeHref(path)}${suffix}">${escapeHtml(label)}</a>`;
-      })
-      .join("")}</div><p class="meta-line" style="margin-top:0.8rem">Switch between benchmark-backed visualization and local file uploads without leaving the workbench shell.</p>`,
   );
 }
 
@@ -3746,9 +3758,10 @@ function scheduleFromTimeline(timeline) {
 // MAMUT-routing-tools applies it when it publishes a timeline
 // (build_static_timeline): every vehicle leaves at the depot's opening time,
 // travels for the arc cost, starts service at the later of its arrival and the
-// window's opening, and leaves after the service time. Classic families ship
-// their arc costs in the instance file but no timeline, so it is applied here,
-// in binary64, for display.
+// window's opening, and leaves after the service time. The publisher computes
+// that schedule in exact rational arithmetic and ships it with each BKS. This
+// binary64 version is only the fallback for a record whose timeline is missing
+// or cannot be loaded, and the chart then says that its times are approximate.
 function earliestStartSchedule(routes, arcCosts, timeWindows, serviceTimes, depot = 0) {
   if (!Array.isArray(arcCosts) || !Array.isArray(timeWindows)) return null;
   const opening = Number(timeWindows[depot]?.[0]) || 0;
@@ -3781,6 +3794,56 @@ function earliestStartSchedule(routes, arcCosts, timeWindows, serviceTimes, depo
   return schedule;
 }
 
+// The costs of the arcs a BKS traverses, keyed "from>to", read from its
+// published arc-costs file, which holds one cost per leg of each route from depot to depot.
+// Null when the file does not describe these routes.
+function arcCostLookup(payload, routes, depot) {
+  if (!Array.isArray(payload?.routes) || payload.routes.length !== (routes || []).length) return null;
+  const lookup = new Map();
+  for (let index = 0; index < routes.length; index += 1) {
+    const stops = [depot, ...routes[index].map((node) => Number(node)), depot];
+    const costs = payload.routes[index];
+    if (!Array.isArray(costs) || costs.length !== stops.length - 1) return null;
+    for (let leg = 0; leg < costs.length; leg += 1) {
+      if (typeof costs[leg] !== "number") return null;
+      lookup.set(`${stops[leg]}>${stops[leg + 1]}`, costs[leg]);
+    }
+  }
+  return lookup;
+}
+
+// Arc costs of the displayed BKS, from wherever they are published. A matrix in
+// the instance file is read directly. A collection instance keeps its matrix in
+// a distances sidecar of up to a million numbers, or defines it by a rounding
+// rule on the coordinates, so the publisher ships the costs of the traversed
+// arcs with each BKS and that small file is fetched the first time an arc is
+// pointed at. A time-dependent arc has no single cost.
+// Returns { get(from, to), note, load }, where `load` is null once there is nothing left to fetch.
+function createArcCostSource({ instance, entry, routes, timeDependent, fetchArcCosts, onChange }) {
+  const source = { get: () => null, note: timeDependent ? "" : "Not published with this instance", load: null };
+  if (timeDependent) return source;
+  if (Array.isArray(instance?.arc_costs)) {
+    source.get = (from, to) => Number(instance.arc_costs[from]?.[to]);
+    return source;
+  }
+  if (!entry?.arc_costs_path) return source;
+  source.note = "Loading the arc costs…";
+  source.load = async () => {
+    source.load = null;
+    try {
+      const lookup = arcCostLookup(await fetchArcCosts(entry.arc_costs_path), routes, Number(instance?.depot || 0));
+      if (!lookup) throw new Error("the arc-costs file does not match the routes of this BKS");
+      source.get = (from, to) => lookup.get(`${from}>${to}`) ?? null;
+      source.note = "Not an arc of this solution";
+    } catch (error) {
+      console.warn("Unable to load the arc costs", error);
+      source.note = "The arc costs could not be loaded";
+    }
+    onChange?.();
+  };
+  return source;
+}
+
 // Everything the view needs to describe a node or an arc of the solution.
 // `arcCost(from, to)` returns a number, or null while the cost is not known;
 // `arcCostNote` then says why (still loading, not published, time-dependent).
@@ -3810,8 +3873,11 @@ function viewerWindowText(instance, node) {
 
 // What a node is: { title, rows: [[label, value]] }, shown as a tooltip on
 // hover and kept under the drawing on click.
-function describeViewerNode(node, context) {
+// Pointing rounds for reading. The pinned details (`exact`) give each time as
+// the schedule publishes it, like the schedule table and the arc costs do.
+function describeViewerNode(node, context, { exact = false } = {}) {
   const { instance } = context;
+  const time = (value) => (exact && Number.isFinite(value) ? String(value) : formatViewerNumber(value));
   const rows = [];
   const windowText = viewerWindowText(instance, node);
   const point = instance.coordinates?.[node];
@@ -3840,9 +3906,13 @@ function describeViewerNode(node, context) {
   if (Array.isArray(instance.service_times)) rows.push(["Service time", formatViewerNumber(Number(instance.service_times[node]) || 0)]);
   const stop = place ? context.schedule?.[place.route]?.stops?.[place.position] : null;
   if (stop && stop.node === node) {
-    rows.push(["Arrival", formatViewerNumber(stop.arrival)]);
-    if (stop.start > stop.arrival) rows.push(["Waiting", formatViewerNumber(stop.start - stop.arrival)]);
-    rows.push(["Departure", formatViewerNumber(stop.departure)]);
+    rows.push(["Arrival", time(stop.arrival)]);
+    if (stop.start > stop.arrival) {
+      rows.push(["Waiting", formatViewerNumber(stop.start - stop.arrival)]);
+      // The waiting time is a difference taken here. The published value is the start of service.
+      if (exact) rows.push(["Service start", time(stop.start)]);
+    }
+    rows.push(["Departure", time(stop.departure)]);
   }
   if (coordinates) rows.push(["Coordinates", coordinates]);
   return { title: `Customer ${node}`, rows };
@@ -3862,19 +3932,21 @@ function describeViewerArc(routeIndex, leg, context, { exact = false } = {}) {
   const leaves = stops ? (leg === 0 ? stops.departure : stops.stops[leg - 1]?.departure) : null;
   const reaches = stops ? (leg === route.length ? stops.returnArrival : stops.stops[leg]?.arrival) : null;
   if (context.timeDependent) {
-    // A time-dependent arc has no single cost: what the solution pays is the travel time at its own departure.
-    if (Number.isFinite(leaves) && Number.isFinite(reaches)) rows.push(["Travel time", `${formatViewerNumber(reaches - leaves)} at this departure`]);
+    // A time-dependent arc has no single cost. What the solution pays is the travel time at its own departure.
+    // The schedule stores the two times and not their difference, so the pinned details give the difference to 6 decimals.
+    if (Number.isFinite(leaves) && Number.isFinite(reaches)) rows.push(["Travel time", `${formatViewerNumber(reaches - leaves, exact ? 6 : 2)} at this departure`]);
     else rows.push(["Travel time", "Depends on the departure time"]);
   } else {
     const cost = context.arcCost(from, to);
-    // Hovering rounds; the pinned details give the value as the instance stores it.
+    // Hovering rounds. The pinned details give the value as the instance stores it.
     // The note can change after the context is built (loading, then failed), so it may be a function.
     const note = typeof context.arcCostNote === "function" ? context.arcCostNote() : context.arcCostNote;
     rows.push(["Arc cost", Number.isFinite(cost) ? (exact ? String(cost) : formatViewerNumber(cost, 3)) : note || "Not available"]);
   }
   rows.push(["Load on board", `${formatViewerNumber(leg === 0 ? load.total : load.afterStop[leg - 1])} of ${formatViewerNumber(load.total)}`]);
-  if (Number.isFinite(leaves)) rows.push([`Leaves ${name(from)}`, formatViewerNumber(leaves)]);
-  if (Number.isFinite(reaches)) rows.push([`Reaches ${name(to)}`, formatViewerNumber(reaches)]);
+  const time = (value) => (exact ? String(value) : formatViewerNumber(value));
+  if (Number.isFinite(leaves)) rows.push([`Leaves ${name(from)}`, time(leaves)]);
+  if (Number.isFinite(reaches)) rows.push([`Reaches ${name(to)}`, time(reaches)]);
   return { title: `Arc ${name(from)} → ${name(to)}`, from, to, rows };
 }
 
@@ -3900,9 +3972,9 @@ function niceTicks(low, high, target = 6) {
 }
 
 const GANTT_SOURCE_NOTES = {
-  td: "Times of the published schedule: each route leaves at its earliest optimal departure.",
-  checker: "Times of the checker's schedule published with this BKS: each route leaves when the depot opens.",
-  computed: "Earliest-start schedule computed here from the instance's arc costs, time windows and service times: each route leaves when the depot opens.",
+  td: "Times of the published schedule. Each route leaves at its earliest optimal departure.",
+  checker: "Times of the checker's schedule published with this BKS. Each route leaves when the depot opens. The schedule is computed in exact rational arithmetic and each time is shown as its nearest binary64 value.",
+  computed: "No schedule could be loaded for this BKS. This approximate one is recomputed in your browser in binary64 from the instance's arc costs, time windows and service times, so its last digits can differ from the checker's exact schedule. Each route leaves when the depot opens.",
 };
 
 // The routes of a solution with time windows as a Gantt chart: one row per
@@ -3960,19 +4032,19 @@ function renderRouteGanttCard(scheduleInfo, hiddenRoutes) {
   return `<section class="mini-card gantt-card" data-gantt-card>
       <div class="gantt-head"><h3>Route schedule</h3><button type="button" class="mini-link" data-download-gantt>Download SVG</button></div>
       <div class="gantt-legend" aria-hidden="true"><span><i class="gantt-key gantt-key-service"></i>service</span><span><i class="gantt-key gantt-key-wait"></i>waiting</span><span><i class="gantt-key gantt-key-travel"></i>away from the depot</span><span><i class="gantt-key gantt-key-window"></i>time window of the stop pointed at</span></div>
-      <div class="viewer-frame gantt-frame" data-gantt-frame>${chart}<div class="viewer-tooltip" data-viewer-tooltip hidden></div></div>
+      <div class="viewer-frame gantt-frame" data-gantt-frame><div class="gantt-scroll" tabindex="0" role="group" aria-label="Route schedule chart. Scroll sideways to see the whole time axis.">${chart}</div><div class="viewer-tooltip" data-viewer-tooltip hidden></div></div>
       <p class="meta-line">${escapeHtml(GANTT_SOURCE_NOTES[scheduleInfo.source] || "")}${scheduleInfo.unit ? ` Times in ${escapeHtml(scheduleInfo.unit)}.` : ""}</p>
     </section>`;
 }
 
 // The schedule of the displayed BKS, from the most authoritative source there is.
-async function resolveViewerSchedule(entry, instance, bksData, timeDependent) {
+async function resolveViewerSchedule(entry, instance, bksData, timeDependent, fetchTimeline = (path) => fetchJsonMemo(payloadSidecarHref(path))) {
   const fromTd = scheduleFromTdSchedules(entry?.td_schedules);
   if (fromTd) return { routes: fromTd, source: "td", unit: "" };
   if (timeDependent || !Array.isArray(instance?.time_windows)) return null;
   if (entry?.timeline_path && entry.timeline_clock === "checker") {
     try {
-      const timeline = await fetchJsonMemo(payloadSidecarHref(entry.timeline_path));
+      const timeline = await fetchTimeline(entry.timeline_path);
       const routes = scheduleFromTimeline(timeline);
       if (routes) return { routes, source: "checker", unit: timeline.time_unit === "s" ? "seconds" : "" };
     } catch (error) {
@@ -3998,7 +4070,7 @@ function serializeSvgForDownload(svg, title) {
   const drop = [];
   originals.forEach((element, index) => {
     const copy = copies[index];
-    if (element.matches(".arc-hit, .gantt-hit, [data-gantt-window]")) {
+    if (element.matches(".arc-hit, .node-hit, .gantt-hit, [data-gantt-window]")) {
       drop.push(copy);
       return;
     }
@@ -4051,6 +4123,42 @@ function serializeSvgForDownload(svg, title) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}\n`;
 }
 
+// How much a node marker is scaled in drawing units to keep its size on screen.
+// It shrinks as the view narrows (zoom), and grows when the drawing itself is
+// shown smaller than it was drawn for, as on a phone, where a 4 px dot would
+// otherwise be under 2 px. The growth is capped so that markers of a dense
+// instance do not merge on a very narrow screen.
+function viewerNodeScale(viewWidth, pixelWidth) {
+  const shrink = pixelWidth > 0 ? Math.min(Math.max(VIEWER_WIDTH / pixelWidth, 1), 3) : 1;
+  return (viewWidth / VIEWER_WIDTH) * shrink;
+}
+
+// The arcs and stops of the visible routes in travel order, which is what the keyboard steps through.
+function viewerStepSequence(routes, hiddenRoutes = new Set()) {
+  const sequence = [];
+  (routes || []).forEach((route, index) => {
+    if (hiddenRoutes.has(index)) return;
+    route.forEach((node, position) => {
+      sequence.push({ kind: "arc", route: index, leg: position });
+      sequence.push({ kind: "node", node: Number(node) });
+    });
+    sequence.push({ kind: "arc", route: index, leg: route.length });
+  });
+  return sequence;
+}
+
+// The feature after (direction 1) or before (-1) the selected one, wrapping
+// around. With nothing selected, or a selection that is not on a visible route,
+// stepping starts from the first or the last feature.
+function stepViewerSelection(sequence, selection, direction) {
+  if (!Array.isArray(sequence) || sequence.length === 0) return null;
+  const same = (feature) => selection && feature.kind === selection.kind
+    && (feature.kind === "node" ? feature.node === selection.node : feature.route === selection.route && feature.leg === selection.leg);
+  const at = sequence.findIndex(same);
+  if (at < 0) return direction > 0 ? sequence[0] : sequence[sequence.length - 1];
+  return sequence[(at + direction + sequence.length) % sequence.length];
+}
+
 // Wires one rendering of the record's drawings. `viewer` outlives the
 // rendering (the page redraws itself on every option change): it holds the
 // view, the selection and the context that describes nodes and arcs.
@@ -4065,8 +4173,8 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
   const applyView = () => {
     const view = viewer.view;
     svg.setAttribute("viewBox", `${Number(view.x.toFixed(3))} ${Number(view.y.toFixed(3))} ${Number(view.w.toFixed(3))} ${Number(view.h.toFixed(3))}`);
-    // Node markers keep their size on screen: they are drawn for the full view and shrink as the view narrows.
-    svg.style.setProperty("--node-scale", String(view.w / VIEWER_WIDTH));
+    // Node markers keep their size on screen, whatever the zoom and the width of the page.
+    svg.style.setProperty("--node-scale", String(viewerNodeScale(view.w, svg.getBoundingClientRect().width)));
     frame.classList.toggle("zoomed", view.w < VIEWER_WIDTH - 0.5);
     const reset = frame.querySelector('[data-view-zoom="reset"]');
     if (reset) reset.disabled = view.w >= VIEWER_WIDTH - 0.5;
@@ -4114,7 +4222,11 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
     if (event.key === "+" || event.key === "=") zoomAtCentre(1.5);
     else if (event.key === "-" || event.key === "_") zoomAtCentre(1 / 1.5);
     else if (event.key === "0") resetView();
-    else if (moves[event.key]) {
+    else if (["n", "N", ".", "p", "P", ","].includes(event.key)) stepSelection(["n", "N", "."].includes(event.key) ? 1 : -1);
+    else if (event.key === "Escape" && viewer.selection) {
+      viewer.selection = null;
+      applySelection();
+    } else if (moves[event.key]) {
       viewer.view = clampViewerView({ ...viewer.view, x: viewer.view.x + moves[event.key][0], y: viewer.view.y + moves[event.key][1] });
       applyView();
     } else return;
@@ -4171,7 +4283,7 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
     if (!feature || !viewer.context) return null;
     return feature.kind === "arc"
       ? describeViewerArc(feature.route, feature.leg, viewer.context, { exact })
-      : describeViewerNode(feature.node, viewer.context);
+      : describeViewerNode(feature.node, viewer.context, { exact });
   };
 
   function hideTooltip(host) {
@@ -4233,13 +4345,45 @@ function setupInstanceViewer(root, viewer, hooks = {}) {
     const described = describe(selection, true);
     details.innerHTML = described
       ? `<div class="viewer-details-head"><h3>Selected</h3><button type="button" class="mini-link" data-viewer-clear>Clear</button></div>${renderViewerFeature(described)}`
-      : '<p class="meta-line">Point at a customer or an arc for its details; click to keep them here. Drag the drawing to move it; use the buttons, a double-click or Ctrl + wheel to zoom.</p>';
+      : '<p class="meta-line">Point at a customer or an arc for its details, and click or tap to keep them here. With the keyboard, focus the drawing and press N or P to step through the stops and arcs. Drag the drawing to move it, and use the buttons, a double-click or Ctrl + wheel to zoom.</p>';
     details.querySelector("[data-viewer-clear]")?.addEventListener("click", () => {
       viewer.selection = null;
       applySelection();
     });
   };
   viewer.refresh = applySelection;
+
+  // The keyboard's way to what the pointer gets by hovering and clicking is to step
+  // along the visible routes, one arc or stop at a time. The details section is
+  // a live region, so each step is also read out.
+  function stepSelection(direction) {
+    const sequence = viewerStepSequence(viewer.context?.routes, hooks.hiddenRoutes?.() || new Set())
+      // A depot leg hidden by the display options is not there to select.
+      .filter((feature) => feature.kind !== "arc" || svg.querySelector(`.arc-hit[data-arc-route="${feature.route}"][data-arc-leg="${feature.leg}"]`));
+    const next = stepViewerSelection(sequence, viewer.selection, direction);
+    if (!next) return;
+    viewer.selection = next;
+    if (next.kind === "arc") {
+      hooks.onArcNeeded?.();
+    } else {
+      // Bring a stop that is outside a zoomed view back into it.
+      const marker = svg.querySelector(`[data-node="${next.node}"]`);
+      const cx = Number(marker?.dataset.cx);
+      const cy = Number(marker?.dataset.cy);
+      const view = viewer.view;
+      if (Number.isFinite(cx) && Number.isFinite(cy) && (cx < view.x || cx > view.x + view.w || cy < view.y || cy > view.y + view.h)) {
+        viewer.view = clampViewerView({ ...view, x: cx - view.w / 2, y: cy - view.h / 2 });
+        applyView();
+      }
+    }
+    applySelection();
+  }
+  // The drawing changes width with the page (a rotated phone, a resized window).
+  if (typeof ResizeObserver === "function") {
+    viewer.resizeObserver?.disconnect();
+    viewer.resizeObserver = new ResizeObserver(() => applyView());
+    viewer.resizeObserver.observe(svg);
+  }
 
   const wire = (host, drawing) => {
     if (!host || !drawing) return;
@@ -4305,16 +4449,8 @@ function renderRecordHeader(payload) {
   return `<header class="record-head"><h1 class="record-title">${escapeHtml(summary.display_name || payload.title)}</h1><p class="record-sub">${facts.map((fact) => escapeHtml(fact)).join(" · ")}</p></header>`;
 }
 
-async function renderInstancePage(payload, options = {}) {
-  const inWorkbench = options.inWorkbench === true;
-  const pageTitle = inWorkbench ? `Workbench: ${payload.title}` : payload.title;
-  const pageIntro = inWorkbench
-    ? "Inspect a benchmark instance inside the shared workbench shell while the broader catalog and generation flows are being wired in."
-    : "Inspect canonical artifacts, objective-specific BKS entries, and the shared route preview.";
-  const breadcrumbs = inWorkbench
-    ? [{ label: "Workbench", route_path: "/workbench/" }]
-    : payload.breadcrumbs;
-  setPage(pageTitle, pageIntro, breadcrumbs, "explorer");
+async function renderInstancePage(payload) {
+  setPage(payload.title, "Inspect canonical artifacts, objective-specific BKS entries, and the shared route preview.", payload.breadcrumbs, "explorer");
   setStatus(`Loading ${payload.title}…`);
   const rawInstance = await fetchJsonMemo(artifactHref(payload.artifact_links.vrp_json_path));
   const instanceData = projectEnuInstanceCoordinates(rawInstance);
@@ -4342,35 +4478,15 @@ async function renderInstancePage(payload, options = {}) {
   const timeDependent = TIME_DEPENDENT_PROBLEM_TYPES.has(payload.summary.problem_type);
   // The interactive drawing: its view and selection outlive each redraw of the page.
   const viewer = { view: clampViewerView({ x: 0, y: 0, w: VIEWER_WIDTH }), selection: null, context: null, refresh: null };
-  // Arc costs, from wherever this instance keeps them. A matrix in the file is
-  // read directly, Euclidean costs are computed per arc (a 4000-customer matrix
-  // would be 16 million numbers), and a distances sidecar is fetched the first
-  // time an arc is pointed at. A time-dependent arc has no single cost.
-  const arcCosts = { get: () => null, note: timeDependent ? "" : "Not published with this instance", load: null };
-  if (!timeDependent && Array.isArray(rawInstance.arc_costs)) {
-    arcCosts.get = (from, to) => Number(rawInstance.arc_costs[from]?.[to]);
-  } else if (!timeDependent && vrpIsCollection(rawInstance) && rawInstance.arc_costs_source?.model === "euclidean") {
-    const decimals = vrpCollectionDecimals(rawInstance);
-    arcCosts.get = (from, to) => {
-      const a = rawInstance.coordinates?.[from];
-      const b = rawInstance.coordinates?.[to];
-      if (!Array.isArray(a) || !Array.isArray(b)) return null;
-      return from === to ? 0 : Number(Math.hypot(Number(b[0]) - Number(a[0]), Number(b[1]) - Number(a[1])).toFixed(decimals));
-    };
-  } else if (!timeDependent && payload.artifact_links.distances_path) {
-    arcCosts.note = "Loading the cost matrix…";
-    arcCosts.load = async () => {
-      arcCosts.load = null;
-      try {
-        const matrix = await fetchDistancesSidecar(artifactHref(payload.artifact_links.distances_path), payload.artifact_links.distances_sha256, rawInstance);
-        arcCosts.get = (from, to) => Number(matrix[from]?.[to]);
-      } catch (error) {
-        console.warn("Unable to load the distances sidecar", error);
-        arcCosts.note = "The cost matrix could not be loaded";
-      }
-      viewer.refresh?.();
-    };
-  }
+  const arcCostsFor = (entry, bksData) => createArcCostSource({
+    instance: rawInstance,
+    entry,
+    routes: bksData?.routes || [],
+    timeDependent,
+    fetchArcCosts: (path) => fetchJsonMemo(payloadSidecarHref(path)),
+    onChange: () => viewer.refresh?.(),
+  });
+  let arcCosts = arcCostsFor(selectedEntry, selectedBksData);
   let scheduleInfo = await resolveViewerSchedule(selectedEntry, rawInstance, selectedBksData, timeDependent);
   const displayOptions = {
     hiddenRoutes: new Set(),
@@ -4382,8 +4498,6 @@ async function renderInstancePage(payload, options = {}) {
 
   const renderSelectedState = () => {
     const asideCards = [
-      inWorkbench ? renderWorkbenchModeCard(payload.route_path) : "",
-      inWorkbench ? renderWorkbenchVisualizeSourceCard(payload.route_path) : "",
       renderDisplayOptionsCard(selectedBksData, displayOptions),
       renderCard(
         "Instance Summary",
@@ -4429,9 +4543,7 @@ async function renderInstancePage(payload, options = {}) {
       ),
       renderCard(
         "Actions",
-        inWorkbench
-          ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.route_path)}">Open public page</a><a class="button-link" href="${routeHref('/benchmarks/')}">Browse benchmarks</a></div>`
-          : supportsWorkbenchInstance(payload.summary)
+        supportsWorkbenchInstance(payload.summary)
             ? `<div class="inline-actions"><a class="button-link primary" href="${routeHref(payload.workbench_route_path)}?instance=${encodeURIComponent(payload.route_path)}">Open in workbench</a></div>`
             : `<div class="inline-actions"><a class="button-link primary" href="${routeHref('/benchmarks/')}">Browse benchmarks</a></div>`,
       ),
@@ -4492,6 +4604,8 @@ async function renderInstancePage(payload, options = {}) {
         const schedule = await resolveViewerSchedule(entry, rawInstance, bks, timeDependent);
         if (request !== selectionRequest) return;
         scheduleInfo = schedule;
+        // The published arc costs are those of one solution's routes.
+        arcCosts = arcCostsFor(entry, bks);
         // Routes, legs and stops are numbered per solution: a selection does not carry over.
         viewer.selection = null;
         selectedIndex = index;
@@ -4576,6 +4690,7 @@ async function renderInstancePage(payload, options = {}) {
     });
     setupInstanceViewer(state.stage, viewer, {
       onArcNeeded: () => arcCosts.load?.(),
+      hiddenRoutes: () => displayOptions.hiddenRoutes,
       // A time-dependent arc also opens its arrival-time and travel-time functions below the drawing.
       onArcSelected: async (from, to) => {
         if (!supportsArcFunctions) return;

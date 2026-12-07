@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 SITE_JS = Path(__file__).resolve().parents[1] / "src" / "mamut_routing_publish" / "site_assets" / "site.js"
-FUNCTIONS = ("escapeHtml", "parseSizeRange", "sizeRangeMatches", "renderRangeFilter", "renderChoiceFilter")
+FUNCTIONS = ("escapeHtml", "parseSizeRange", "sizeRangeMatches", "rangeValueText", "renderRangeFilter", "renderChoiceFilter")
 
 node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
@@ -87,3 +87,21 @@ def test_a_filter_that_cannot_narrow_is_not_offered_unless_it_must_have_a_value(
     scope = call('selected: "MonoCost", keepWhenSingle: true, withAll: false')
     assert scope.count("data-filter-chip") == 1 and ">All<" not in scope   # the workbench's problem and family
     assert _run('renderChoiceFilter({ key: "k", label: "L", options: [], selected: "", selectAttribute: "data-x", keepWhenSingle: true })') == ""
+
+
+@node
+def test_the_size_slider_announces_sizes_and_has_thumbs_large_enough_to_grab() -> None:
+    html = _run('renderRangeFilter({ key: "size", label: "Customers", values: [25, 50, 100, 200], selected: "50-100" })')
+    # The numeric value of a thumb is a stop index. What is read out is the size it stands on.
+    assert 'data-range-low aria-label="Customers: fewest" aria-valuetext="50 customers"' in html
+    assert 'data-range-high aria-label="Customers: most" aria-valuetext="100 customers"' in html
+    assert 'data-range-label="Customers"' in html
+    source = SITE_JS.read_text(encoding="utf-8")
+    # Moving a thumb updates what is read out.
+    assert 'low.setAttribute("aria-valuetext", rangeValueText(sizes[lowIndex], label));' in source
+    assert 'high.setAttribute("aria-valuetext", rangeValueText(sizes[highIndex], label));' in source
+    css = SITE_JS.with_name("site.css").read_text(encoding="utf-8")
+    # 24 px with the border, in both engines, the smallest target WCAG 2.2 accepts.
+    for engine in ("-webkit-slider-thumb", "-moz-range-thumb"):
+        thumb = re.search(rf"::{engine} \{{([^}}]*)\}}", css).group(1)
+        assert "width: 24px" in thumb and "height: 24px" in thumb and "box-sizing: border-box" in thumb, engine

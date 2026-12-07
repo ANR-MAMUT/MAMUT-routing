@@ -2250,7 +2250,7 @@ def test_published_evaluation_survives_overflow_and_detects_changed_manifest(tmp
     bks = tmp_path / "overflow.bks.MonoCost.json"
     bks.write_text(json.dumps({"instance_name": "overflow", "routes": routes, "cost": None,
                                "metadata": {"standard": marked}, "objective_function": "MonoCost"}))
-    entries, _, _ = _build_bks_entries(tmp_path, descriptor)
+    entries, _, _, _ = _build_bks_entries(tmp_path, descriptor)
     summary, = _objective_availability(entries)
     assert summary.cost is None and summary.evaluation.display_overflow and summary.compact_cost is None
     assert summary.evaluation.authoritative_cost.model_dump() == value
@@ -2284,7 +2284,7 @@ def test_attached_solver_claim_reaches_the_bks_entry_and_summary(tmp_path: Path)
     bks = tmp_path / "claimed.bks.MonoCost.json"
     bks.write_text(json.dumps({"instance_name": "claimed", "routes": routes, "cost": 3.0,
                                "metadata": {"optimality": claim, "standard": marked}, "objective_function": "MonoCost"}))
-    entries, _, _ = _build_bks_entries(tmp_path, descriptor)
+    entries, _, _, _ = _build_bks_entries(tmp_path, descriptor)
     entry, = entries
     assert entry.optimality == claim
     summary, = _objective_availability(entries)
@@ -2316,7 +2316,7 @@ def test_compact_cost_reaches_the_bks_entry_and_summary(tmp_path: Path, exponent
     bks = tmp_path / "compact.bks.MonoCost.json"
     bks.write_text(json.dumps({"instance_name": "compact", "routes": routes, "cost": float(exact),
                                "metadata": {"standard": marked}, "objective_function": "MonoCost"}))
-    entries, _, _ = _build_bks_entries(tmp_path, descriptor)
+    entries, _, _, _ = _build_bks_entries(tmp_path, descriptor)
     entry, = entries
     summary, = _objective_availability(entries)
     assert f"{entry.cost:.2f}" == "1.14"

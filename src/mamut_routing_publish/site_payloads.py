@@ -40,6 +40,7 @@ from mamut_routing_lib.artifacts import (
     DiscoveredBenchmarkInstance,
     LayoutInfo,
     discover_benchmark_instances,
+    is_collection_instance,
     load_bks,
     parse_collection_layout,
 )
@@ -65,9 +66,12 @@ from .catalog_shards import write_catalog_shards
 from .progress import ProgressReporter
 from .route_geometry import ROUTE_GEOMETRY_CACHE_DIR, route_geometry_ref_for_bks
 from .route_timeline import (
+    RouteArcCostsPayload,
     RouteTimelinePayload,
+    build_route_arc_costs,
     build_route_timeline,
     clear_route_timeline_memo,
+    route_arc_costs_filename,
     route_timeline_filename,
 )
 
@@ -430,6 +434,9 @@ class BKSPageEntry(BaseModel):
     # TD BKS, whose schedule is ``td_schedules`` above.
     timeline_path: str | None = None
     timeline_clock: str | None = None
+    # Costs of the traversed arcs in the instance's own metric (route_timeline.py).
+    # Absent for classic families, whose instance file embeds the matrix.
+    arc_costs_path: str | None = None
     route_geometry_path: str | None = None
     route_geometry_sha256: str | None = None
     route_geometry_bks_sha256: str | None = None
@@ -836,6 +843,7 @@ class _ResolvedSiteInstance(BaseModel):
     bks_entries: list[BKSPageEntry] = Field(default_factory=list)
     td_route_functions: list[TDRouteFunctionsPayload] = Field(default_factory=list)
     route_timelines: list[RouteTimelinePayload] = Field(default_factory=list)
+    route_arc_costs: list[RouteArcCostsPayload] = Field(default_factory=list)
     coordinate_exports: bool = False
 
 
@@ -1845,10 +1853,12 @@ def _build_bks_entries(
     route_path: str | None = None,
     route_geometry_cache_dir: Path | None = None,
     timeline_instance=None,
-) -> tuple[list[BKSPageEntry], list[TDRouteFunctionsPayload], list[RouteTimelinePayload]]:
+    arc_costs_instance=None,
+) -> tuple[list[BKSPageEntry], list[TDRouteFunctionsPayload], list[RouteTimelinePayload], list[RouteArcCostsPayload]]:
     entries: list[BKSPageEntry] = []
     function_payloads: list[TDRouteFunctionsPayload] = []
     timeline_payloads: list[RouteTimelinePayload] = []
+    arc_costs_payloads: list[RouteArcCostsPayload] = []
     adjacent = manifest_path_for(instance_path)
     manifest_bytes = adjacent.read_bytes() if adjacent.is_file() else None
     manifest = json.loads(manifest_bytes) if manifest_bytes is not None else None
@@ -1931,6 +1941,12 @@ def _build_bks_entries(
                 timeline_path = f"{route_path}{route_timeline_filename(bks.objective_function)}"
                 timeline_clock = timeline.clock
                 timeline_payloads.append(timeline)
+        arc_costs_path = None
+        if arc_costs_instance is not None and route_path is not None:
+            arc_costs = build_route_arc_costs(arc_costs_instance, instance_path, bks.routes, bks.objective_function, route_path)
+            if arc_costs is not None:
+                arc_costs_path = f"{route_path}{route_arc_costs_filename(bks.objective_function)}"
+                arc_costs_payloads.append(arc_costs)
         entries.append(
             BKSPageEntry(
                 objective_function=bks.objective_function,
@@ -1951,6 +1967,7 @@ def _build_bks_entries(
                 route_functions_path=route_functions_path,
                 timeline_path=timeline_path,
                 timeline_clock=timeline_clock,
+                arc_costs_path=arc_costs_path,
                 route_geometry_path=route_geometry_path,
                 route_geometry_sha256=route_geometry_sha256,
                 route_geometry_bks_sha256=route_geometry_bks_sha256,
@@ -1964,6 +1981,7 @@ def _build_bks_entries(
         sorted(entries, key=lambda entry: _objective_sort_key(entry.objective_function)),
         function_payloads,
         timeline_payloads,
+        arc_costs_payloads,
     )
 
 
@@ -2136,13 +2154,16 @@ def _resolve_instance(
                     "Run `mamut-routing-publish site materialize-atf` to enable it.",
                     stacklevel=2,
                 )
-    # Workbench instances only (geographic collections); TD pages carry td_schedules.
-    animates_static_routes = (
-        is_collection
-        and discovered_item.place_slug is not None
-        and problem_type in (ProblemType.CVRP, ProblemType.VRPTW)
+    # A static schedule is published for the geographic collections (the workbench
+    # animates them) and for the classic families with time windows (the record
+    # page charts them). TD pages carry td_schedules.
+    is_static = problem_type in (ProblemType.CVRP, ProblemType.VRPTW)
+    is_slim = is_static and is_collection_instance(instance)
+    publishes_timeline = is_static and (
+        (is_slim and discovered_item.place_slug is not None)
+        or (not is_slim and problem_type == ProblemType.VRPTW)
     )
-    bks_entries, td_route_functions, route_timelines = _build_bks_entries(
+    bks_entries, td_route_functions, route_timelines, route_arc_costs = _build_bks_entries(
         output_repo_dir,
         discovered_item.instance_path,
         bks_paths,
@@ -2150,7 +2171,8 @@ def _resolve_instance(
         td_atfs=td_atfs,
         route_path=route_path,
         route_geometry_cache_dir=route_geometry_cache_dir,
-        timeline_instance=instance if animates_static_routes else None,
+        timeline_instance=instance if publishes_timeline else None,
+        arc_costs_instance=instance if is_slim else None,
     )
     route_geometry_entries = [entry for entry in bks_entries if entry.route_geometry_path is not None]
     if route_geometry_entries:
@@ -2210,6 +2232,7 @@ def _resolve_instance(
         bks_entries=bks_entries,
         td_route_functions=td_route_functions,
         route_timelines=route_timelines,
+        route_arc_costs=route_arc_costs,
     )
 
 
@@ -4620,6 +4643,12 @@ def generate_site_payloads(
                 )
                 save_json_to_file(timeline_payload.model_dump(mode="json"), timeline_file)
                 written_paths.append(timeline_file)
+            for arc_costs_payload in resolved.route_arc_costs:
+                arc_costs_file = _route_payload_path(site_output, resolved.route_path, payload_root).with_name(
+                    route_arc_costs_filename(arc_costs_payload.objective_function)
+                )
+                save_json_to_file(arc_costs_payload.model_dump(mode="json"), arc_costs_file)
+                written_paths.append(arc_costs_file)
             instance_pages_written += 1
             task.update(detail=resolved.display_name)
 
