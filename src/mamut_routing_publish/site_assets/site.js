@@ -1647,6 +1647,10 @@ function renderTableCaption(items, options = {}) {
   if (objectives.length === 1) {
     parts.push(`<span>BKS objective <a class="badge" href="${routeHref("/objectives/")}" title="How ${escapeHtml(objectives[0])} is evaluated">${escapeHtml(objectives[0])}</a></span>`);
   }
+  if (options.timeWindows && items.length > 0) {
+    const bases = new Set(items.map(item => item.base_instance)).size;
+    parts.push(`<span>${items.length} instance${items.length === 1 ? "" : "s"} across ${bases} base instance${bases === 1 ? "" : "s"}</span>`);
+  }
   if (options.inspector === true && items.length > 0) {
     parts.push('<span class="table-caption-hint">Click a row to inspect · ⏎ opens the full record</span>');
   }
@@ -1717,9 +1721,9 @@ function hasMetricVariantGroups(items) {
   return false;
 }
 
-function variantSortKey(variant) {
-  const idx = VARIANT_SORT_ORDER.indexOf(variant);
-  return idx === -1 ? VARIANT_SORT_ORDER.length : idx;
+function variantSortKey(variant, order = VARIANT_SORT_ORDER) {
+  const idx = order.indexOf(variant);
+  return idx === -1 ? order.length : idx;
 }
 
 function instanceGroupKey(item) {
@@ -1731,9 +1735,12 @@ function renderInstanceGroups(items, preserveOrder = false, options = {}) {
   if (!items || items.length === 0) {
     return `<div class="empty-state">No instances are present in this slice.</div>`;
   }
+  const timeWindows = options.timeWindows === true;
+  const variant = timeWindows ? item => item.tw_set : item => item.locator.metric_variant;
+  const order = timeWindows ? ["td-shared", "tight", "spread"] : VARIANT_SORT_ORDER;
   const groups = new Map();
   for (const item of items) {
-    const key = instanceGroupKey(item);
+    const key = timeWindows ? item.base_instance : instanceGroupKey(item);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
@@ -1751,14 +1758,14 @@ function renderInstanceGroups(items, preserveOrder = false, options = {}) {
   const columnCount = 1 + bks.span + (inspector ? 0 : 1);
   const tbodies = orderedKeys.map((key) => {
     const groupItems = groups.get(key).slice().sort((a, b) =>
-      variantSortKey(a.locator.metric_variant) - variantSortKey(b.locator.metric_variant)
+      variantSortKey(variant(a), order) - variantSortKey(variant(b), order)
     );
     const head = groupItems[0];
     const headMeta = [head.place_slug ? placeLabel(head.place_slug) : "", `${head.num_customers} customers`].filter(Boolean).join(" · ");
-    const headerCell = `<td class="group-header-cell" colspan="${columnCount}"><span class="group-name">${escapeHtml(head.display_name)}</span><span class="group-meta">${escapeHtml(headMeta)}</span></td>`;
+    const headerCell = `<td class="group-header-cell" colspan="${columnCount}"><span class="group-name">${escapeHtml(timeWindows ? head.base_instance : head.display_name)}</span><span class="group-meta">${escapeHtml(headMeta)}</span></td>`;
     const subRows = groupItems.map((item) => {
       const rowTitle = `${item.instance_id}\n${item.artifact_vrp_json_path}`;
-      const variantLabel = item.locator.metric_variant ?? "";
+      const variantLabel = variant(item) ?? "";
       const vrpHref = artifactHref(item.artifact_vrp_json_path);
       const variantCell = variantLabel
         ? `<a class="vrp-link" href="${vrpHref}" target="_blank" rel="noopener" title="Open ${escapeHtml(item.display_name)} (${escapeHtml(variantLabel)}) .vrp.json">${escapeHtml(variantLabel)}</a>`
@@ -1773,7 +1780,7 @@ function renderInstanceGroups(items, preserveOrder = false, options = {}) {
     return `<tbody class="group"><tr class="group-header">${headerCell}</tr>${subRows}</tbody>`;
   });
   const actionsHeader = inspector ? "" : "<th>Actions</th>";
-  return `<div class="table-wrap"><table class="instance-table grouped-instance-table"><thead><tr><th class="variant-cell">Variant</th>${bks.header}${actionsHeader}</tr></thead>${tbodies.join("")}</table></div>`;
+  return `<div class="table-wrap"><table class="instance-table grouped-instance-table"><thead><tr><th class="variant-cell">${timeWindows ? "Time-window profile" : "Variant"}</th>${bks.header}${actionsHeader}</tr></thead>${tbodies.join("")}</table></div>`;
 }
 
 function renderHome(payload) {
@@ -2684,12 +2691,14 @@ function renderCatalogIndex(payload) {
     renderSubrouteList("Places", payload.place_routes),
     renderSubrouteList("Sizes", payload.size_routes),
   ].join("");
+  const timeWindows = payload.problem_type === "VRPTW" && payload.benchmark_name === "Poryos2026"
+    && payload.items.every(item => item.base_instance && item.tw_set);
   const groupsByMetricVariant =
     payload.payload_kind === "family_index" && hasMetricVariantGroups(filteredItems);
-  const tableHtml = groupsByMetricVariant
-    ? renderInstanceGroups(filteredItems, true, { inspector: true })
+  const tableHtml = timeWindows || groupsByMetricVariant
+    ? renderInstanceGroups(filteredItems, true, { inspector: true, timeWindows })
     : renderInstanceRows(filteredItems, { inspector: true });
-  state.stage.innerHTML = `<div class="catalog-with-inspector"><div class="catalog-table-col">${renderTableCaption(filteredItems, { inspector: true })}${tableHtml}</div><aside class="inspector-pane" data-inspector-pane></aside></div>`;
+  state.stage.innerHTML = `<div class="catalog-with-inspector"><div class="catalog-table-col">${renderTableCaption(filteredItems, { inspector: true, timeWindows })}${tableHtml}</div><aside class="inspector-pane" data-inspector-pane></aside></div>`;
   setupDescriptionClamp();
   fitAsideToWindow();
   centreRoutesColumn();
