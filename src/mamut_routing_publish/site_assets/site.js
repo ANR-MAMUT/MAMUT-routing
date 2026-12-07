@@ -81,9 +81,13 @@ const PROJECT_PARTICIPANT_LOGOS = [
   { label: "CNRS", src: "/webapp/logos/LOGO_CNRS_BLEU.png", href: "https://www.cnrs.fr/en" },
   { label: "CITI", src: "/webapp/logos/citi_logo.png", href: "https://www.citi-lab.fr/" },
   { label: "Inria", src: "/webapp/logos/inr_logo_rouge.png", wide: true, href: "https://www.inria.fr/en" },
+  { label: "IMT Atlantique", src: "/webapp/logos/imt-atlantique.png", wide: true, href: "https://www.imt-atlantique.fr/" },
+  { label: "PolyU", src: "/webapp/logos/polyu.png", href: "https://www.polyu.edu.hk/" },
+  { label: "Collège doctoral de Bretagne", src: "/webapp/logos/college-doctoral-de-bretagne.png", wide: true, href: "https://www.doctorat-bretagne.fr/" },
+  { label: "Grid'5000", src: "/webapp/logos/grid5000.png", wide: true, href: "https://www.grid5000.fr/" },
   { label: "INSA", src: "/webapp/logos/logo-insa.png", wide: true, href: "https://www.insa-lyon.fr/en" },
   { label: "LAB-STICC", src: "/webapp/logos/logo-labsticc.png", wide: true, href: "https://labsticc.fr/en" },
-  { label: "Universite Bretagne Sud", src: "/webapp/logos/logo-ubs.png", wide: true, href: "https://www.univ-ubs.fr/en/index.html" },
+  { label: "Université Bretagne Sud", src: "/webapp/logos/logo-ubs.png", wide: true, href: "https://www.univ-ubs.fr/en/index.html" },
 ];
 
 const WORKBENCH_PAYLOAD_CACHE = new Map();

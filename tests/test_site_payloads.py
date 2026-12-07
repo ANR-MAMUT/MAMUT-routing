@@ -343,6 +343,7 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
     ]
     expected_project_routes = [
         "/project/legal-mentions/",
+        "/project/partners/",
         "/project/authors/",
         "/project/citing/",
         "/project/glossary/",
@@ -431,9 +432,9 @@ def test_generate_site_payloads_writes_problem_catalogs_instance_pages_and_histo
 
     webapp_summary = generate_site_webapp(output_repo_dir)
     # 9 css/js bundles (incl. the shared nocturne tokens/runtime, the map kit and the
-    # route animation) + 4 icons + 8 logos + 1 font + 5 vendored files (MapLibre GL 3,
+    # route animation) + 4 icons + 12 logos + 1 font + 5 vendored files (MapLibre GL 3,
     # deck.gl 2) + the vendor README.
-    assert webapp_summary.asset_files_written == 29
+    assert webapp_summary.asset_files_written == 33
     assert webapp_summary.html_files_written > 0
     assert (site_output / "index.html").exists()
     assert (site_output / "benchmarks" / "index.html").exists()

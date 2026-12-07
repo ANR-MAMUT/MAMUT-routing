@@ -2415,6 +2415,7 @@ class _ProjectPageSource(BaseModel):
 
 PROJECT_PAGE_SOURCES = [
     _ProjectPageSource(slug="legal-mentions", source="legal_mentions.md"),
+    _ProjectPageSource(slug="partners", source="partners.md"),
     _ProjectPageSource(slug="authors", source="AUTHORS.md"),
     _ProjectPageSource(slug="citing", source="citing.md"),
     _ProjectPageSource(slug="glossary", source="glossary.md"),
