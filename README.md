@@ -2,7 +2,7 @@
 
 Curated CVRP, VRPTW, TDVRPTW and TDVRP benchmarks and the fully static benchmark website that visualizes instances and routes. Each benchmark family is its own repository, mounted here under `benchmarks/`. Instance generation and solving run locally with [MAMUT-routing-tools](https://github.com/ANR-MAMUT/MAMUT-routing-tools).
 
-> **Edition r1.** Library 0.13.0 reads the family-first benchmark tree and verifies exact costs against adjacent edition manifests. The September 2026 snapshot uses library 0.12.0 in a separate environment. Kayros 2.0 can be installed separately from its development source for TD solving. [Installation](docs/getting-started/install.md) · [Historical snapshot retrieval](docs/getting-started/browse-and-download.md#read-the-september-2026-snapshot)
+> **Edition r1.** Library 0.13.0 reads the family-first benchmark tree and verifies exact costs against adjacent edition manifests. The September 2026 snapshot uses library 0.12.0 in a separate environment. Install Kayros 2.0.0 separately to solve time-dependent instances. [Replay a certificate](docs/getting-started/install.md#replay-a-duration-certificate) [Installation](docs/getting-started/install.md) · [Historical snapshot retrieval](docs/getting-started/browse-and-download.md#read-the-september-2026-snapshot)
 
 [![SWH](https://archive.softwareheritage.org/badge/origin/https://github.com/ANR-MAMUT/MAMUT-routing/)](https://archive.softwareheritage.org/browse/origin/?origin_url=https://github.com/ANR-MAMUT/MAMUT-routing)
 
