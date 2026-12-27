@@ -5,6 +5,10 @@ per-snapshot data deltas (families, instances and BKS added, removed, improved) 
 [History](https://mamut-routing.univ-ubs.fr/history/) page. Each benchmark family repository keeps its own `CHANGELOG.md`, and the lib and
 the tools have their own release notes.
 
+## 27 December 2026 · Lera2026 Duration records
+
+Alexis Moret contributed [951 improved solutions](https://github.com/ANR-MAMUT/MAMUT-routing-Lera2026/issues/1) starting from Florian Rascoussier's records. The Lera2026 family now documents the distinction between the last arc departure and the depot deadline.
+
 ## 26 November 2026 · Edition r1 and Standard 0.1
 
 Library 0.13.0 reads the family-first collection and evaluates routes under Standard 0.1. The heuristic comparison improved 90 TDVRPTW incumbents across 4 families. Rechecking those routes on their corresponding TDVRP instances improved 23 further incumbents. The tools features described below are available from the source revision pinned by the collection. The current tools package on PyPI is 0.6.0. [Library 0.13.0](https://pypi.org/project/mamut-routing-lib/0.13.0/) · [Standard 0.1](https://github.com/ANR-MAMUT/MAMUT-routing-standard-specification/releases/tag/v0.1) · [Collection snapshots](https://github.com/ANR-MAMUT/MAMUT-routing/releases)
