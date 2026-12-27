@@ -5,6 +5,10 @@ per-snapshot data deltas (families, instances and BKS added, removed, improved) 
 [History](https://mamut-routing.univ-ubs.fr/history/) page. Each benchmark family repository keeps its own `CHANGELOG.md`, and the lib and
 the tools have their own release notes.
 
+## 27 December 2026 · Ortec2022 MonoCost record
+
+[Junsik Back (SWANN)](https://github.com/ANR-MAMUT/MAMUT-routing-Ortec2022/issues/2) reduced the travel time for `00c5356f` from 113,511 to 113,491 seconds while keeping 13 routes.
+
 ## 27 December 2026 · Lera2026 Duration records
 
 Alexis Moret contributed [951 improved solutions](https://github.com/ANR-MAMUT/MAMUT-routing-Lera2026/issues/1) starting from Florian Rascoussier's records. The Lera2026 family now documents the distinction between the last arc departure and the depot deadline.
