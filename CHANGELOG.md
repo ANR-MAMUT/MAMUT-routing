@@ -5,6 +5,10 @@ per-snapshot data deltas (families, instances and BKS added, removed, improved) 
 [History](https://mamut-routing.univ-ubs.fr/history/) page. Each benchmark family repository keeps its own `CHANGELOG.md`, and the lib and
 the tools have their own release notes.
 
+## 1 January 2027 · 744 improved records across 5 families
+
+Yihao WANG, ZeeLin Gopt, shg195 and Theo Coleman (BespokeWorks AI Ltd) submitted 781 solutions. In submission order, 772 improved a standing record. The family histories preserve 28 intermediate improvements. The remaining 9 proposals improved the December 29 baseline but had already been surpassed. See [contributors and verification records](AUTHORS.md#additional-contributors).
+
 ## 29 December 2026 · 11 records from eulari
 
 eulari improved 5 Ari2018 Duration records, 5 Blauth2024 FleetCostDuration records and 1 Lera2026 Duration record. The Lera2026 solution also reduced the route count from 12 to 10.
